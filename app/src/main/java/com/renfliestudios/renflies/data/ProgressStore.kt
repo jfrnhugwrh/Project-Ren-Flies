@@ -20,6 +20,10 @@ interface ProgressStore {
     var ownedSpeedBoosts: Int
     var ownedBerserkers: Int
 
+    // Wearable Battle Pass cosmetics.
+    var equippedSkinId: String
+    var equippedEmoteId: String
+
     fun load()
     fun save()
 }
@@ -35,6 +39,8 @@ class InMemoryProgressStore : ProgressStore {
     override var ownedShields: Int = 0
     override var ownedSpeedBoosts: Int = 0
     override var ownedBerserkers: Int = 0
+    override var equippedSkinId: String = Cosmetics.DEFAULT_SKIN_ID
+    override var equippedEmoteId: String = Cosmetics.NO_EMOTE_ID
 
     override fun load() = Unit
     override fun save() = Unit
@@ -54,6 +60,8 @@ class SharedPreferencesProgressStore(context: Context) : ProgressStore {
     override var ownedShields: Int = 0
     override var ownedSpeedBoosts: Int = 0
     override var ownedBerserkers: Int = 0
+    override var equippedSkinId: String = Cosmetics.DEFAULT_SKIN_ID
+    override var equippedEmoteId: String = Cosmetics.NO_EMOTE_ID
 
     override fun load() {
         bestScore = prefs.getInt(KEY_BEST_SCORE, 0)
@@ -65,6 +73,10 @@ class SharedPreferencesProgressStore(context: Context) : ProgressStore {
         ownedShields = prefs.getInt(KEY_OWNED_SHIELDS, 0)
         ownedSpeedBoosts = prefs.getInt(KEY_OWNED_SPEEDS, 0)
         ownedBerserkers = prefs.getInt(KEY_OWNED_BERSERKERS, 0)
+        equippedSkinId = prefs.getString(KEY_EQUIPPED_SKIN, Cosmetics.DEFAULT_SKIN_ID)
+            ?: Cosmetics.DEFAULT_SKIN_ID
+        equippedEmoteId = prefs.getString(KEY_EQUIPPED_EMOTE, Cosmetics.NO_EMOTE_ID)
+            ?: Cosmetics.NO_EMOTE_ID
     }
 
     override fun save() {
@@ -78,6 +90,8 @@ class SharedPreferencesProgressStore(context: Context) : ProgressStore {
             .putInt(KEY_OWNED_SHIELDS, ownedShields)
             .putInt(KEY_OWNED_SPEEDS, ownedSpeedBoosts)
             .putInt(KEY_OWNED_BERSERKERS, ownedBerserkers)
+            .putString(KEY_EQUIPPED_SKIN, equippedSkinId)
+            .putString(KEY_EQUIPPED_EMOTE, equippedEmoteId)
             .apply()
     }
 
@@ -91,6 +105,8 @@ class SharedPreferencesProgressStore(context: Context) : ProgressStore {
         const val KEY_OWNED_SHIELDS = "owned_shields"
         const val KEY_OWNED_SPEEDS = "owned_speed_boosts"
         const val KEY_OWNED_BERSERKERS = "owned_berserkers"
+        const val KEY_EQUIPPED_SKIN = "equipped_skin_id"
+        const val KEY_EQUIPPED_EMOTE = "equipped_emote_id"
     }
 }
 
@@ -125,5 +141,45 @@ object ProgressUpdater {
                 null -> Unit
             }
         }
+    }
+
+    /** Equips a bird skin if unlocked at the player's current Battle Pass level. */
+    fun equipSkin(store: ProgressStore, skinId: String): Boolean {
+        val level = BattlePass.levelForXp(store.totalXp)
+        val skin = Cosmetics.SKINS.firstOrNull { it.id == skinId } ?: return false
+        if (level < skin.unlockLevel) return false
+        store.equippedSkinId = skin.id
+        store.save()
+        return true
+    }
+
+    /** Equips (or clears when blank) an emote if unlocked at the current Battle Pass level. */
+    fun equipEmote(store: ProgressStore, emoteId: String): Boolean {
+        if (emoteId.isBlank()) {
+            store.equippedEmoteId = Cosmetics.NO_EMOTE_ID
+            store.save()
+            return true
+        }
+        val level = BattlePass.levelForXp(store.totalXp)
+        val emote = Cosmetics.EMOTES.firstOrNull { it.id == emoteId } ?: return false
+        if (level < emote.unlockLevel) return false
+        store.equippedEmoteId = emote.id
+        store.save()
+        return true
+    }
+
+    /**
+     * Resets the mock Battle Pass back to Level 1 (0 XP), clearing pass-granted
+     * consumables and re-locking cosmetics back to Classic. Best score, sound
+     * preference, and lifetime run stats are preserved.
+     */
+    fun resetBattlePass(store: ProgressStore) {
+        store.totalXp = 0
+        store.ownedShields = 0
+        store.ownedSpeedBoosts = 0
+        store.ownedBerserkers = 0
+        store.equippedSkinId = Cosmetics.DEFAULT_SKIN_ID
+        store.equippedEmoteId = Cosmetics.NO_EMOTE_ID
+        store.save()
     }
 }

@@ -28,7 +28,9 @@ object BattlePass {
         val type: RewardType,
         val iconType: RewardIcon,
         /** Set when this reward grants single-use consumable charges. */
-        val consumable: PowerUpType? = null
+        val consumable: PowerUpType? = null,
+        /** Set when this reward unlocks a wearable skin or emote in [Cosmetics]. */
+        val cosmeticId: String? = null
     )
 
     enum class RewardIcon { BIRD, EMOTE, SHIELD, SPEED, BERSERKER, BADGE }
@@ -42,26 +44,26 @@ object BattlePass {
     val LEVELS: List<LevelInfo> = buildList {
         var xp = 0
         val rewards = listOf(
-            Reward("Classic Bird Skin", RewardType.SKIN, RewardIcon.BIRD),
-            Reward("Wave Emote", RewardType.EMOTE, RewardIcon.EMOTE),
+            Reward("Classic Bird Skin", RewardType.SKIN, RewardIcon.BIRD, cosmeticId = "classic"),
+            Reward("Wave Emote", RewardType.EMOTE, RewardIcon.EMOTE, cosmeticId = "wave"),
             Reward("Shield Charge", RewardType.CONSUMABLE, RewardIcon.SHIELD, PowerUpType.SHIELD),
-            Reward("Crimson Bird Skin", RewardType.SKIN, RewardIcon.BIRD),
-            Reward("Flap Emote", RewardType.EMOTE, RewardIcon.EMOTE),
+            Reward("Crimson Bird Skin", RewardType.SKIN, RewardIcon.BIRD, cosmeticId = "crimson"),
+            Reward("Flap Emote", RewardType.EMOTE, RewardIcon.EMOTE, cosmeticId = "flap"),
             Reward("Speed Charge", RewardType.CONSUMABLE, RewardIcon.SPEED, PowerUpType.SPEED_BOOST),
-            Reward("Midnight Bird Skin", RewardType.SKIN, RewardIcon.BIRD),
-            Reward("Spin Emote", RewardType.EMOTE, RewardIcon.EMOTE),
+            Reward("Midnight Bird Skin", RewardType.SKIN, RewardIcon.BIRD, cosmeticId = "midnight"),
+            Reward("Spin Emote", RewardType.EMOTE, RewardIcon.EMOTE, cosmeticId = "spin"),
             Reward("Berserker Charge", RewardType.CONSUMABLE, RewardIcon.BERSERKER, PowerUpType.BERSERKER),
-            Reward("Golden Bird Skin", RewardType.SKIN, RewardIcon.BIRD),
-            Reward("Taunt Emote", RewardType.EMOTE, RewardIcon.EMOTE),
+            Reward("Golden Bird Skin", RewardType.SKIN, RewardIcon.BIRD, cosmeticId = "golden"),
+            Reward("Taunt Emote", RewardType.EMOTE, RewardIcon.EMOTE, cosmeticId = "taunt"),
             Reward("Shield Charge", RewardType.CONSUMABLE, RewardIcon.SHIELD, PowerUpType.SHIELD),
-            Reward("Neon Bird Skin", RewardType.SKIN, RewardIcon.BIRD),
-            Reward("Victory Emote", RewardType.EMOTE, RewardIcon.EMOTE),
+            Reward("Neon Bird Skin", RewardType.SKIN, RewardIcon.BIRD, cosmeticId = "neon"),
+            Reward("Victory Emote", RewardType.EMOTE, RewardIcon.EMOTE, cosmeticId = "victory"),
             Reward("Speed Charge", RewardType.CONSUMABLE, RewardIcon.SPEED, PowerUpType.SPEED_BOOST),
-            Reward("Phoenix Bird Skin", RewardType.SKIN, RewardIcon.BIRD),
-            Reward("Flex Emote", RewardType.EMOTE, RewardIcon.EMOTE),
+            Reward("Phoenix Bird Skin", RewardType.SKIN, RewardIcon.BIRD, cosmeticId = "phoenix"),
+            Reward("Flex Emote", RewardType.EMOTE, RewardIcon.EMOTE, cosmeticId = "flex"),
             Reward("Berserker Charge", RewardType.CONSUMABLE, RewardIcon.BERSERKER, PowerUpType.BERSERKER),
-            Reward("Platinum Bird Skin", RewardType.SKIN, RewardIcon.BIRD),
-            Reward("Legend Badge Skin", RewardType.SKIN, RewardIcon.BADGE)
+            Reward("Platinum Bird Skin", RewardType.SKIN, RewardIcon.BIRD, cosmeticId = "platinum"),
+            Reward("Legend Badge Skin", RewardType.SKIN, RewardIcon.BADGE, cosmeticId = "legend")
         )
         val steps = listOf(100, 150, 250, 300, 400, 500, 500, 600, 700, 900,
             1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800)

@@ -31,28 +31,33 @@ data class GameConfig(
     val gapShrinkPerPoint: Float = 1f,
     val obstacleSpacing: Float = 380f,
 
-    // Powerups
+    // Powerups (reworked & balanced)
     val powerupRadius: Float = 30f,
-    val powerupMinInterval: Float = 9f,
-    val powerupMaxInterval: Float = 15f,
-    val speedBoostDuration: Float = 6f,
-    val speedBoostMultiplier: Float = 1.7f,
-    val speedBoostGravityScale: Float = 0.75f,
-    val berserkDuration: Float = 7f,
-    val berserkFieldRadius: Float = 230f,
-    val berserkPullSpeed: Float = 520f,
+    val powerupMinInterval: Float = 8.5f,
+    val powerupMaxInterval: Float = 13.5f,
+    val speedBoostDuration: Float = 5.0f,
+    val speedBoostMultiplier: Float = 1.55f,
+    val speedBoostGravityScale: Float = 0.80f,
+    val speedBoostFireCooldownScale: Float = 0.55f,
+    val berserkDuration: Float = 6.0f,
+    val berserkFieldRadius: Float = 205f,
+    val berserkPullSpeed: Float = 560f,
+    val berserkBossDamage: Int = 2,
+    val berserkAbsorbScoreEvery: Int = 3,
 
-    // Shield stacking rework (Section 4)
+    // Shield stacking (rebalanced heavy armor)
     val shieldMaxStacks: Int = 5,
-    /** Incremental gravity multiplier added per active shield stack. */
-    val shieldWeightModifier: Float = 0.12f,
+    /** Incremental gravity multiplier added per active shield stack (max +30%). */
+    val shieldWeightModifier: Float = 0.06f,
+    /** Bonus score awarded when picking up a shield at full stacks. */
+    val shieldOvercapScoreBonus: Int = 5,
 
-    // Speed-up safe expiry (Section 4)
-    val speedFlashDuration: Float = 0.2f,
+    // Speed-up safe expiry
+    val speedFlashDuration: Float = 0.28f,
 
-    // Berserker environment shifting (Section 4)
-    val berserkShiftRate: Float = 160f,
-    val berserkShiftDeadZone: Float = 60f,
+    // Berserker environment shifting
+    val berserkShiftRate: Float = 175f,
+    val berserkShiftDeadZone: Float = 70f,
 
     // Boss
     val bossIntroDuration: Float = 2.5f,
@@ -62,18 +67,18 @@ data class GameConfig(
     val bossEnterSpeed: Float = 320f,
     val bossBobAmplitude: Float = 90f,
     val bossBobSpeed: Float = 1.6f,
-    val bossBaseHp: Int = 8,
-    val bossHpPerMilestone: Int = 2,
-    val bossShieldDuration: Float = 5f,
+    val bossBaseHp: Int = 10,
+    val bossHpPerMilestone: Int = 3,
+    val bossShieldDuration: Float = 4.5f,
     val bossEncounterLimit: Float = 25f,
     val bossPatternDuration: Float = 3.5f,
     val bossScoreBonus: Int = 25,
-    val playerBulletSpeed: Float = 820f,
+    val playerBulletSpeed: Float = 840f,
     val playerBulletCooldown: Float = 0.15f,
-    val playerBulletRadius: Float = 9f,
+    val playerBulletRadius: Float = 10f,
 
     // Post-hit grace period after a shield absorbs a hit.
-    val invulnerabilityDuration: Float = 1f,
+    val invulnerabilityDuration: Float = 1.15f,
 
     // Delta-time clamp so a stalled frame never teleports entities.
     val maxDeltaTime: Float = 0.05f

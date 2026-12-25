@@ -111,4 +111,51 @@ class ProgressStoreTest {
         ProgressUpdater.grantLevelRewards(store, 6, 6)
         assertEquals(1, store.ownedSpeedBoosts)
     }
+
+    @Test
+    fun `only unlocked battle pass cosmetics can be equipped`() {
+        val store = InMemoryProgressStore()
+        // At level 1 (0 XP), Crimson (level 4) and Wave (level 2) must be rejected.
+        assertFalse(ProgressUpdater.equipSkin(store, "crimson"))
+        assertFalse(ProgressUpdater.equipEmote(store, "wave"))
+        assertEquals("classic", store.equippedSkinId)
+        assertEquals("", store.equippedEmoteId)
+
+        // Earn enough XP to reach level 4 (100+150+250 = 500 XP).
+        store.totalXp = 500
+        assertTrue(ProgressUpdater.equipSkin(store, "crimson"))
+        assertTrue(ProgressUpdater.equipEmote(store, "wave"))
+        assertEquals("crimson", store.equippedSkinId)
+        assertEquals("wave", store.equippedEmoteId)
+    }
+
+    @Test
+    fun `resetting battle pass returns to level 1 while preserving best score and stats`() {
+        val store = InMemoryProgressStore()
+        store.bestScore = 142
+        store.gamesPlayed = 9
+        store.bossesDefeated = 2
+        store.totalObstaclesPassed = 420
+        store.totalXp = 2500
+        store.ownedShields = 2
+        store.ownedSpeedBoosts = 1
+        store.ownedBerserkers = 1
+        store.equippedSkinId = "golden"
+        store.equippedEmoteId = "spin"
+
+        ProgressUpdater.resetBattlePass(store)
+
+        assertEquals(0, store.totalXp)
+        assertEquals(1, com.renfliestudios.renflies.data.BattlePass.levelForXp(store.totalXp))
+        assertEquals(0, store.ownedShields)
+        assertEquals(0, store.ownedSpeedBoosts)
+        assertEquals(0, store.ownedBerserkers)
+        assertEquals("classic", store.equippedSkinId)
+        assertEquals("", store.equippedEmoteId)
+        // Best score and lifetime run stats stay intact.
+        assertEquals(142, store.bestScore)
+        assertEquals(9, store.gamesPlayed)
+        assertEquals(2, store.bossesDefeated)
+        assertEquals(420, store.totalObstaclesPassed)
+    }
 }

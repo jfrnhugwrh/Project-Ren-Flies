@@ -1,0 +1,12 @@
+{
+  "name": "ren-flies-preview-server",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Zero-dependency plain Node.js preview server for the Ren Flies Kotlin/Jetpack Compose Android project (no React).",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node -e \"console.log('Kotlin Android project intact under app/ — run ./gradlew testDebugUnitTest assembleDebug locally or in CI.')\"",
+    "lint": "node --check server.js"
+  }
+}

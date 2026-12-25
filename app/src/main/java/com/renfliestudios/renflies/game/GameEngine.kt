@@ -59,6 +59,8 @@ class GameEngine(
     private var bulletCooldown = 0f
     private var nextMilestone = 100
     private var bossClearWasDefeat = false
+    private var lastSpawnedPowerUp: PowerUpType? = null
+    private var sameSpawnStreak = 0
 
     // ---- Loadout & effect state --------------------------------------------
     /** Single-use charges granted from the pre-game loadout. Reset each run. */
@@ -69,6 +71,11 @@ class GameEngine(
         private set
     val isSpeedFlashing: Boolean get() = speedFlashTimer > 0f
 
+    /** Counts down while the equipped Battle Pass comic emote bubble is visible. */
+    var emoteTimer: Float = 0f
+        private set
+    val isEmoteVisible: Boolean get() = emoteTimer > 0f
+
     /** Projectiles vaporized by the Berserker field this run. */
     var projectilesAbsorbed: Int = 0
         private set
@@ -78,6 +85,15 @@ class GameEngine(
      * projectile entity is absorbed (e.g. by the Berserker field).
      */
     var onProjectileAbsorbed: ((x: Float, y: Float) -> Unit)? = null
+
+    /** Optional UI hook for comic action callouts and particles. */
+    var onComicEvent: ((kind: ComicEventKind, x: Float, y: Float, label: String) -> Unit)? = null
+
+    /** Triggers a brief comic emote pop-up bubble over the bird. */
+    fun triggerEmote(duration: Float = 1.6f) {
+        if (phase == GamePhase.MENU || phase == GamePhase.GAME_OVER) return
+        emoteTimer = duration
+    }
 
     // ---- Procedural obstacle generation state -------------------------------
     private var lastGapCenter: Float = 640f
@@ -93,6 +109,10 @@ class GameEngine(
     /** Message shown during BOSS_CLEAR, e.g. "BOSS CLEARED! +25". */
     var bossClearMessage: String = ""
         private set
+
+    enum class ComicEventKind {
+        FLAP, SCORE, POWERUP, SHIELD_BREAK, BERSERK_ABSORB, BOSS_HIT, BOSS_SHIELD_BREAK, BOSS_CLEAR, SPEED_CLEAR
+    }
 
     // ---- Lifecycle --------------------------------------------------------
 
@@ -111,6 +131,7 @@ class GameEngine(
         speedBoostTimer = 0f
         berserkTimer = 0f
         speedFlashTimer = 0f
+        emoteTimer = 0f
         projectilesAbsorbed = 0
         phaseTimer = 0f
         obstacleTimer = 1.2f
@@ -119,6 +140,8 @@ class GameEngine(
         bulletCooldown = 0f
         nextMilestone = 100
         bossClearMessage = ""
+        lastSpawnedPowerUp = null
+        sameSpawnStreak = 0
         // Deterministic procedural generation state.
         lastGapCenter = config.worldHeight / 2f
         patternFlip = false
@@ -133,18 +156,28 @@ class GameEngine(
     }
 
     /**
-     * A tap on the screen. During normal play it flaps the bird; during the
-     * boss fight it also fires a shot at the boss.
+     * A tap on the screen. The player ALWAYS keeps flap control across every
+     * active phase (including BOSS_INTRO and BOSS_CLEAR so the transition
+     * overlay never locks out controls). During the boss fight, flapping also
+     * fires a shot at the boss.
      */
-
     fun flap() {
         when (phase) {
-            GamePhase.PLAYING -> player.flap()
+            GamePhase.PLAYING,
+            GamePhase.BOSS_INTRO,
+            GamePhase.BOSS_CLEAR -> {
+                player.flap()
+                audio.flap()
+                onComicEvent?.invoke(ComicEventKind.FLAP, player.x, player.y, "")
+            }
             GamePhase.BOSS -> {
                 player.flap()
+                audio.flap()
                 firePlayerBullet()
+                onComicEvent?.invoke(ComicEventKind.FLAP, player.x, player.y, "")
             }
-            else -> Unit
+            GamePhase.MENU,
+            GamePhase.GAME_OVER -> Unit
         }
     }
 
@@ -229,11 +262,13 @@ class GameEngine(
     }
 
     private fun updateBossIntro(dt: Float) {
-        updateAmbient(dt)
+        updateAmbient(dt, allowBoundaryDeath = false)
         phaseTimer -= dt
         if (phaseTimer <= 0f) {
             boss = Boss(config, nextMilestone)
             phase = GamePhase.BOSS
+            // Give a brief safety cushion entering the arena so no unfair edge death occurs.
+            player.invulnTimer = player.invulnTimer.coerceAtLeast(0.6f)
         }
     }
 
@@ -244,6 +279,10 @@ class GameEngine(
 
         val b = boss ?: return
         b.update(dt)
+        if (b.shieldJustBroken) {
+            b.shieldJustBroken = false
+            onComicEvent?.invoke(ComicEventKind.BOSS_SHIELD_BREAK, b.x, b.y - b.radius, "SHATTER!")
+        }
 
         // Boss fires bullet patterns.
         if (b.wantsToFire) {
@@ -258,7 +297,7 @@ class GameEngine(
         // Berserker field clears nearby boss bullets (defensive only).
         updateBerserkField(dt)
 
-        // Player bullets vs boss.
+        // Player bullets vs boss (Berserker empowers shots to deal extra damage!).
         val bit = playerBullets.iterator()
         while (bit.hasNext()) {
             val bullet = bit.next()
@@ -272,7 +311,12 @@ class GameEngine(
                 )
             ) {
                 bit.remove()
-                if (b.hit(1)) audio.bossHit()
+                val dmg = if (isBerserkActive) config.berserkBossDamage else 1
+                if (b.hit(dmg)) {
+                    audio.bossHit()
+                    val label = if (dmg > 1) "CRIT!" else "POW!"
+                    onComicEvent?.invoke(ComicEventKind.BOSS_HIT, b.x - b.radius * 0.4f, bullet.y, label)
+                }
             }
         }
 
@@ -304,6 +348,8 @@ class GameEngine(
                 bossClearMessage = "BOSS CLEARED! +${config.bossScoreBonus}"
                 nextMilestone += 100
                 audio.bossClear()
+                triggerEmote(1.8f)
+                onComicEvent?.invoke(ComicEventKind.BOSS_CLEAR, b.x, b.y, "KO!")
                 phase = GamePhase.BOSS_CLEAR
                 phaseTimer = config.bossClearDuration
                 boss = null
@@ -328,7 +374,7 @@ class GameEngine(
     }
 
     private fun updateBossClear(dt: Float) {
-        updateAmbient(dt)
+        updateAmbient(dt, allowBoundaryDeath = false)
         phaseTimer -= dt
         if (phaseTimer <= 0f) {
             bossClearMessage = ""
@@ -340,38 +386,52 @@ class GameEngine(
     // ---- Shared per-frame systems ------------------------------------------
 
     /** Player physics, powerup timers, powerup drift; runs in all active phases. */
-    private fun updateAmbient(dt: Float) {
+    private fun updateAmbient(dt: Float, allowBoundaryDeath: Boolean = true) {
         val gravityScale = (if (isSpeedBoostActive) config.speedBoostGravityScale else 1f) *
             player.weightMultiplier
         player.update(dt, gravityScale)
 
-        // Ground AND ceiling are always lethal: shield stacks protect ONLY
-        // against pipe collisions.
-        if (player.hitCeiling || player.isOnGround) {
-            endRun()
-            return
+        // Ground AND ceiling are lethal during PLAYING and BOSS: shield stacks
+        // protect ONLY against pipe collisions. During BOSS_INTRO / BOSS_CLEAR
+        // transition banners we keep the bird safely bounded so the player
+        // never dies unfairly while reading the overlay.
+        if (allowBoundaryDeath) {
+            if (player.hitCeiling || player.isOnGround) {
+                endRun()
+                return
+            }
+        } else {
+            val floorY = config.groundY - player.radius
+            if (player.y > floorY) {
+                player.y = floorY
+                if (player.vy > 0f) player.vy = -120f
+            }
         }
 
         if (speedBoostTimer > 0f) {
             speedBoostTimer -= dt
             if (speedBoostTimer <= 0f) {
                 speedBoostTimer = 0f
-                if (activePowerup == PowerUpType.SPEED_BOOST) activePowerup = null
+                refreshActivePowerup()
                 // Safe expiry: white flash + instantly despawn every obstacle
                 // on screen so the player never dies to a pipe they could not
                 // react to after the boost ended.
                 speedFlashTimer = config.speedFlashDuration
                 obstacles.clear()
+                onComicEvent?.invoke(ComicEventKind.SPEED_CLEAR, player.x, player.y, "WHOOSH!")
             }
         }
         if (speedFlashTimer > 0f) {
             speedFlashTimer = (speedFlashTimer - dt).coerceAtLeast(0f)
         }
+        if (emoteTimer > 0f) {
+            emoteTimer = (emoteTimer - dt).coerceAtLeast(0f)
+        }
         if (berserkTimer > 0f) {
             berserkTimer -= dt
             if (berserkTimer <= 0f) {
                 berserkTimer = 0f
-                if (activePowerup == PowerUpType.BERSERKER) activePowerup = null
+                refreshActivePowerup()
                 // Release obstacles still being dragged mid-pull so they resume
                 // scrolling instead of lingering on the player forever.
                 for (o in obstacles) o.pulled = false
@@ -421,6 +481,7 @@ class GameEngine(
                     score++
                     obstaclesPassed++
                     audio.score()
+                    onComicEvent?.invoke(ComicEventKind.SCORE, ox, o.gapCenter, "SMASH!")
                     checkMilestone()
                     if (phase != GamePhase.PLAYING && phase != GamePhase.BOSS) return
                 }
@@ -434,8 +495,15 @@ class GameEngine(
             val dy = bullet.y - player.y
             if (dx * dx + dy * dy <= radius * radius) {
                 bit.remove()
-                // Absorb the projectile (framework hook for Milestone 3 bosses).
+                // Absorb the projectile (rebalanced: every 3rd awards +1 score).
                 projectilesAbsorbed++
+                if (config.berserkAbsorbScoreEvery > 0 &&
+                    projectilesAbsorbed % config.berserkAbsorbScoreEvery == 0
+                ) {
+                    score++
+                    audio.score()
+                }
+                onComicEvent?.invoke(ComicEventKind.BERSERK_ABSORB, bullet.x, bullet.y, "ZAP!")
                 onProjectileAbsorbed?.invoke(bullet.x, bullet.y)
             }
         }
@@ -456,11 +524,17 @@ class GameEngine(
     }
 
     private fun spawnPowerUp() {
-        val roll = random.nextFloat()
-        val type = when {
-            roll < 0.40f -> PowerUpType.SHIELD
-            roll < 0.75f -> PowerUpType.SPEED_BOOST
-            else -> PowerUpType.BERSERKER
+        var type = rollPowerUpType()
+        // Soft pity: avoid spawning the exact same type 3 times in a row.
+        if (type == lastSpawnedPowerUp && sameSpawnStreak >= 2) {
+            val alternatives = PowerUpType.values().filter { it != type }
+            type = alternatives[random.nextInt(alternatives.size)]
+        }
+        if (type == lastSpawnedPowerUp) {
+            sameSpawnStreak++
+        } else {
+            lastSpawnedPowerUp = type
+            sameSpawnStreak = 1
         }
         val p = PowerUp(type)
         // Restrict spawns strictly to valid path corridors: align the powerup
@@ -472,6 +546,15 @@ class GameEngine(
             .coerceIn(config.powerupRadius + 60f, config.groundY - config.powerupRadius - 60f)
         p.spawn(config.worldWidth + config.powerupRadius, y)
         powerups.add(p)
+    }
+
+    private fun rollPowerUpType(): PowerUpType {
+        val roll = random.nextFloat()
+        return when {
+            roll < 0.38f -> PowerUpType.SHIELD
+            roll < 0.72f -> PowerUpType.SPEED_BOOST
+            else -> PowerUpType.BERSERKER
+        }
     }
 
     private fun playerHitsObstacle(o: Obstacle): Boolean {
@@ -495,8 +578,9 @@ class GameEngine(
             // Stacking heavy armor: each pipe hit consumes exactly one stack.
             player.consumeShieldStack()
             player.invulnTimer = config.invulnerabilityDuration
-            if (!player.hasShield) activePowerup = null
+            refreshActivePowerup()
             audio.shieldBreak()
+            onComicEvent?.invoke(ComicEventKind.SHIELD_BREAK, player.x, player.y, "BLOCKED!")
             return true
         }
         if (player.invulnTimer > 0f) {
@@ -550,18 +634,40 @@ class GameEngine(
         audio.powerupPickup()
         when (type) {
             PowerUpType.SHIELD -> {
-                player.addShieldStack()
+                val gained = player.addShieldStack()
+                if (gained == 0) {
+                    // Already at max stacks: award a bonus score surge instead of wasting it!
+                    score += config.shieldOvercapScoreBonus
+                    onComicEvent?.invoke(
+                        ComicEventKind.POWERUP, player.x, player.y - 24f,
+                        "+${config.shieldOvercapScoreBonus}!"
+                    )
+                } else {
+                    onComicEvent?.invoke(ComicEventKind.POWERUP, player.x, player.y - 24f, "SHIELD!")
+                }
                 activePowerup = PowerUpType.SHIELD
             }
             PowerUpType.SPEED_BOOST -> {
                 speedBoostTimer = config.speedBoostDuration
                 activePowerup = PowerUpType.SPEED_BOOST
+                onComicEvent?.invoke(ComicEventKind.POWERUP, player.x, player.y - 24f, "ZOOM!")
             }
             PowerUpType.BERSERKER -> {
                 berserkTimer = config.berserkDuration
                 activePowerup = PowerUpType.BERSERKER
                 audio.berserkActivate()
+                onComicEvent?.invoke(ComicEventKind.POWERUP, player.x, player.y - 24f, "RAGE!")
             }
+        }
+    }
+
+    /** Keeps [activePowerup] pointing at a still-active effect when one ends. */
+    private fun refreshActivePowerup() {
+        activePowerup = when {
+            isBerserkActive -> PowerUpType.BERSERKER
+            isSpeedBoostActive -> PowerUpType.SPEED_BOOST
+            player.hasShield -> PowerUpType.SHIELD
+            else -> null
         }
     }
 
@@ -674,17 +780,19 @@ class GameEngine(
     private fun firePlayerBullet() {
         if (bulletCooldown > 0f) return
         val b = boss ?: return
-        bulletCooldown = config.playerBulletCooldown
+        val cooldownScale = if (isSpeedBoostActive) config.speedBoostFireCooldownScale else 1f
+        bulletCooldown = config.playerBulletCooldown * cooldownScale
         val dx = b.x - player.x
         val dy = b.y - player.y
         val len = kotlin.math.hypot(dx, dy).coerceAtLeast(0.001f)
+        val radius = if (isBerserkActive) config.playerBulletRadius * 1.45f else config.playerBulletRadius
         val bullet = Bullet()
         bullet.launch(
             player.x + dx / len * (player.radius + 6f),
             player.y + dy / len * (player.radius + 6f),
             dx / len * config.playerBulletSpeed,
             dy / len * config.playerBulletSpeed,
-            config.playerBulletRadius,
+            radius,
             fromPlayer = true
         )
         playerBullets.add(bullet)

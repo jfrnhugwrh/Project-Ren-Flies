@@ -559,4 +559,95 @@ class GameEngineTest {
         assertEquals(1, hookCalls)
         assertTrue(engine.bossBullets.isEmpty())
     }
+
+    // ---- Level-100 boss transition control fix & power-up rework -----------
+
+    @Test
+    fun `player keeps flap control and cannot die during boss intro banner`() {
+        val engine = newEngine()
+        engine.startRun()
+        stepPlayingUntilScore(engine, targetScore = 100)
+        assertEquals(GamePhase.BOSS_INTRO, engine.phase)
+
+        // Flap during BOSS_INTRO must apply upward impulse (previously ignored!).
+        engine.player.vy = 200f
+        engine.flap()
+        assertEquals(engine.config.flapImpulse, engine.player.vy, 0.01f)
+
+        // Letting the bird drop without flapping during BOSS_INTRO must bounce
+        // safely instead of causing an unfair game over before the boss appears.
+        repeat(140) {
+            engine.update(dt)
+        }
+        assertEquals("Player must survive intro transition safely", GamePhase.BOSS_INTRO, engine.phase)
+    }
+
+    @Test
+    fun `shield pickup at max stacks awards bonus score instead of wasting it`() {
+        val engine = newEngine()
+        engine.startRun()
+        repeat(5) { engine.collectPowerUp(PowerUpType.SHIELD) }
+        assertEquals(5, engine.player.shieldStacks)
+        val before = engine.score
+
+        engine.collectPowerUp(PowerUpType.SHIELD)
+        assertEquals(5, engine.player.shieldStacks)
+        assertEquals(before + engine.config.shieldOvercapScoreBonus, engine.score)
+    }
+
+    @Test
+    fun `berserker empowers player bullets to deal extra boss damage`() {
+        val engine = newEngine()
+        engine.startRun()
+        stepPlayingUntilScore(engine, targetScore = 100)
+        stepSeconds(engine, 3f)
+        val boss = engine.boss!!
+        stepSecondsGodMode(engine, 6.0f) // shatter boss shield
+        assertFalse(boss.shieldActive)
+
+        val hpBefore = boss.hp
+        engine.collectPowerUp(PowerUpType.BERSERKER)
+        engine.player.vy = 0f
+        engine.player.y = 400f
+        engine.flap()
+        repeat(45) {
+            engine.player.vy = 0f
+            engine.player.y = 400f
+            engine.update(dt)
+            engine.bossBullets.clear()
+        }
+        assertEquals(hpBefore - engine.config.berserkBossDamage, boss.hp)
+    }
+
+    @Test
+    fun `berserker grants bonus score every third absorbed boss bullet`() {
+        val engine = newEngine()
+        engine.startRun()
+        engine.collectPowerUp(PowerUpType.BERSERKER)
+        val before = engine.score
+        repeat(3) {
+            val bullet = com.renfliestudios.renflies.game.Bullet()
+            bullet.launch(engine.player.x, engine.player.y, 0f, 0f, 11f, fromPlayer = false)
+            engine.bossBullets.add(bullet)
+        }
+        engine.player.vy = 0f
+        engine.player.y = 400f
+        engine.update(dt)
+        assertEquals(3, engine.projectilesAbsorbed)
+        assertEquals(before + 1, engine.score)
+    }
+
+    @Test
+    fun `boss retreats cleanly when encounter timer expires`() {
+        val engine = newEngine()
+        engine.startRun()
+        stepPlayingUntilScore(engine, targetScore = 100)
+        stepSeconds(engine, 3f)
+        assertEquals(GamePhase.BOSS, engine.phase)
+
+        // Survive until encounterTimer (25s) expires + retreat fly-off.
+        stepSecondsGodMode(engine, engine.config.bossEncounterLimit + 4f)
+        assertEquals(1, engine.bossesEscaped)
+        assertEquals(200, engine.nextBossMilestone)
+    }
 }

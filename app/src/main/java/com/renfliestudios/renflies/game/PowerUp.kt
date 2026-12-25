@@ -12,6 +12,13 @@ enum class PowerUpType {
             SPEED_BOOST -> "SPEED BOOST"
             BERSERKER -> "BERSERKER"
         }
+
+    val shortDescription: String
+        get() = when (this) {
+            SHIELD -> "Blocks 1 pipe (max 5, +6% wt/stack). Full cap: +5 pts"
+            SPEED_BOOST -> "5s phase rush + safe clear flash · Rapid fire vs Boss"
+            BERSERKER -> "6s vortex shreds pipes & bullets · 2x Boss shot dmg"
+        }
 }
 
 /** A collectible powerup drifting across the screen. */

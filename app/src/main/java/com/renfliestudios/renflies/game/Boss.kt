@@ -42,6 +42,11 @@ class Boss(private val config: GameConfig, val milestone: Int) {
         private set
     var encounterTimer: Float = config.bossEncounterLimit
         private set
+    var hitFlashTimer: Float = 0f
+        private set
+    var fireFlashTimer: Float = 0f
+        private set
+    var shieldJustBroken: Boolean = false
 
     val radius: Float get() = config.bossRadius
     val maxHp: Int get() = config.bossBaseHp + (milestone / 100) * config.bossHpPerMilestone
@@ -52,6 +57,7 @@ class Boss(private val config: GameConfig, val milestone: Int) {
         visualState = BossVisualState.FIGHTING
         shieldActive = true
         shieldTimer = config.bossShieldDuration
+        shieldJustBroken = false
         pattern = Pattern.RADIAL
         patternTimer = config.bossPatternDuration
         fireTimer = 0.6f
@@ -59,6 +65,8 @@ class Boss(private val config: GameConfig, val milestone: Int) {
     }
 
     fun update(dt: Float) {
+        if (hitFlashTimer > 0f) hitFlashTimer = (hitFlashTimer - dt).coerceAtLeast(0f)
+        if (fireFlashTimer > 0f) fireFlashTimer = (fireFlashTimer - dt).coerceAtLeast(0f)
         when (visualState) {
             BossVisualState.ENTERING -> {
                 x -= config.bossEnterSpeed * dt
@@ -72,12 +80,18 @@ class Boss(private val config: GameConfig, val milestone: Int) {
                 y = config.worldHeight / 2f + kotlin.math.sin(bobPhase) * config.bossBobAmplitude
 
                 encounterTimer -= dt
+                if (encounterTimer <= 0f) {
+                    encounterTimer = 0f
+                    beginRetreat()
+                    return
+                }
 
                 if (shieldActive) {
                     shieldTimer -= dt
                     if (shieldTimer <= 0f) {
                         shieldActive = false
                         shieldTimer = 0f
+                        shieldJustBroken = true
                     }
                 }
 
@@ -111,6 +125,7 @@ class Boss(private val config: GameConfig, val milestone: Int) {
      * the player's current position (fan-shaped), the others are absolute.
      */
     fun performFire(playerX: Float, playerY: Float): List<BulletIntent> {
+        fireFlashTimer = 0.2f
         val speed = 240f + (milestone / 100) * 12f
         val intents = ArrayList<BulletIntent>(16)
         when (pattern) {
@@ -170,6 +185,7 @@ class Boss(private val config: GameConfig, val milestone: Int) {
     fun hit(damage: Int): Boolean {
         if (shieldActive || visualState != BossVisualState.FIGHTING) return false
         hp = (hp - damage).coerceAtLeast(0)
+        hitFlashTimer = 0.14f
         if (hp == 0) visualState = BossVisualState.DEFEATED
         return true
     }
