@@ -267,8 +267,6 @@ class GameEngine(
         if (phaseTimer <= 0f) {
             boss = Boss(config, nextMilestone)
             phase = GamePhase.BOSS
-            // Give a brief safety cushion entering the arena so no unfair edge death occurs.
-            player.invulnTimer = player.invulnTimer.coerceAtLeast(0.6f)
         }
     }
 
@@ -475,7 +473,8 @@ class GameEngine(
                 val ox = o.x + o.width / 2f
                 val dx = player.x - ox
                 val dy = player.y - o.gapCenter
-                if (dx * dx + dy * dy <= 36f) {
+                // Use a generous swallow radius (> one pull step) so fast pull speeds never overshoot.
+                if (dx * dx + dy * dy <= 256f) {
                     // Obstacle consumed by the field: reward the player.
                     oit.remove()
                     score++
@@ -642,6 +641,7 @@ class GameEngine(
                         ComicEventKind.POWERUP, player.x, player.y - 24f,
                         "+${config.shieldOvercapScoreBonus}!"
                     )
+                    if (phase == GamePhase.PLAYING) checkMilestone()
                 } else {
                     onComicEvent?.invoke(ComicEventKind.POWERUP, player.x, player.y - 24f, "SHIELD!")
                 }
@@ -756,6 +756,7 @@ class GameEngine(
         val halfGap = currentGapSize() / 2f
         val low = halfGap + 60f
         val high = config.groundY - halfGap - 60f
+        val newest = obstacles.maxByOrNull { it.x }
         for (o in obstacles) {
             if (o.pulled || o.x + o.width < player.x) continue
             val delta = o.gapCenter - player.y
@@ -764,6 +765,10 @@ class GameEngine(
                 o.gapCenter = (o.gapCenter + dir * config.berserkShiftRate * dt)
                     .coerceIn(low, high)
                 o.refreshRects()
+                // Keep subsequent spawns clamped relative to the shifted newest gap.
+                if (o === newest) {
+                    lastGapCenter = o.gapCenter
+                }
             }
         }
     }

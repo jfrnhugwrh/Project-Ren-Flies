@@ -220,6 +220,7 @@ class GameEngineTest {
         assertEquals(5, engine.player.shieldStacks)
 
         repeat(5) {
+            engine.obstacles.clear()
             val o = Obstacle(engine.config, 700f, 400f)
             o.x = engine.config.playerX - engine.config.obstacleWidth / 2f
             engine.obstacles.add(o)
@@ -230,6 +231,7 @@ class GameEngineTest {
         }
 
         // Sixth hit with zero stacks left is fatal.
+        engine.obstacles.clear()
         val o = Obstacle(engine.config, 700f, 400f)
         o.x = engine.config.playerX - engine.config.obstacleWidth / 2f
         engine.obstacles.add(o)
@@ -625,13 +627,13 @@ class GameEngineTest {
         engine.startRun()
         engine.collectPowerUp(PowerUpType.BERSERKER)
         val before = engine.score
+        engine.player.vy = 0f
+        engine.player.y = 400f
         repeat(3) {
             val bullet = com.renfliestudios.renflies.game.Bullet()
             bullet.launch(engine.player.x, engine.player.y, 0f, 0f, 11f, fromPlayer = false)
             engine.bossBullets.add(bullet)
         }
-        engine.player.vy = 0f
-        engine.player.y = 400f
         engine.update(dt)
         assertEquals(3, engine.projectilesAbsorbed)
         assertEquals(before + 1, engine.score)

@@ -40,7 +40,7 @@ data class GameConfig(
     val speedBoostGravityScale: Float = 0.80f,
     val speedBoostFireCooldownScale: Float = 0.55f,
     val berserkDuration: Float = 6.0f,
-    val berserkFieldRadius: Float = 205f,
+    val berserkFieldRadius: Float = 235f,
     val berserkPullSpeed: Float = 560f,
     val berserkBossDamage: Int = 2,
     val berserkAbsorbScoreEvery: Int = 3,
@@ -56,8 +56,8 @@ data class GameConfig(
     val speedFlashDuration: Float = 0.28f,
 
     // Berserker environment shifting
-    val berserkShiftRate: Float = 175f,
-    val berserkShiftDeadZone: Float = 70f,
+    val berserkShiftRate: Float = 160f,
+    val berserkShiftDeadZone: Float = 60f,
 
     // Boss
     val bossIntroDuration: Float = 2.5f,
@@ -78,7 +78,7 @@ data class GameConfig(
     val playerBulletRadius: Float = 10f,
 
     // Post-hit grace period after a shield absorbs a hit.
-    val invulnerabilityDuration: Float = 1.15f,
+    val invulnerabilityDuration: Float = 1.0f,
 
     // Delta-time clamp so a stalled frame never teleports entities.
     val maxDeltaTime: Float = 0.05f
