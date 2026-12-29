@@ -8,6 +8,16 @@ class Player(private val config: GameConfig) {
     var vy: Float = 0f
     var invulnTimer: Float = 0f
 
+    /** Counts down while the player is staggered (Practice Mode tube bump). */
+    var staggerTimer: Float = 0f
+        private set
+    val isStaggered: Boolean get() = staggerTimer > 0f
+
+    /** Counts down while the bird squashes/stretches from a Jello floor/ceiling bounce. */
+    var jelloTimer: Float = 0f
+        private set
+    val isJelloBouncing: Boolean get() = jelloTimer > 0f
+
     /**
      * Active shield stacks (heavy armor, max [GameConfig.shieldMaxStacks]).
      * Each stack adds an incremental gravity/weight penalty.
@@ -39,6 +49,9 @@ class Player(private val config: GameConfig) {
         vy = 0f
         shieldStacks = 0
         invulnTimer = 0f
+        staggerTimer = 0f
+        jelloTimer = 0f
+        hitCeiling = false
     }
 
     /** Adds one shield stack. Returns the number of stacks actually gained (0 when full). */
@@ -48,9 +61,22 @@ class Player(private val config: GameConfig) {
         return 1
     }
 
-    /** Consumes one shield stack (pipe collisions only). */
+    /** Consumes one shield stack (pipe or boss bullet collisions). */
     fun consumeShieldStack() {
         if (shieldStacks > 0) shieldStacks--
+    }
+
+    /** Practice Mode tube collision: stagger briefly and grant pass-through invulnerability. */
+    fun applyStagger(staggerDuration: Float, invulnDuration: Float, bounceVy: Float = -180f) {
+        staggerTimer = maxOf(staggerTimer, staggerDuration)
+        invulnTimer = maxOf(invulnTimer, invulnDuration)
+        vy = bounceVy
+    }
+
+    /** Practice Mode Jello floor/ceiling bounce: elastic impulse + squash/stretch timer. */
+    fun applyJelloBounce(bounceVy: Float, duration: Float) {
+        vy = bounceVy
+        jelloTimer = maxOf(jelloTimer, duration)
     }
 
     fun flap() {
@@ -62,8 +88,7 @@ class Player(private val config: GameConfig) {
         vy = (vy + config.gravity * gravityScale * dt).coerceAtMost(config.maxFallSpeed)
         y += vy * dt
 
-        // Ceiling: flag the bump; the engine decides the outcome (it is lethal
-        // regardless of active shield stacks).
+        // Ceiling: flag the bump; the engine decides the outcome.
         if (y - radius < 0f) {
             y = radius
             hitCeiling = true
@@ -73,6 +98,14 @@ class Player(private val config: GameConfig) {
         if (invulnTimer > 0f) {
             invulnTimer -= dt
             if (invulnTimer < 0f) invulnTimer = 0f
+        }
+        if (staggerTimer > 0f) {
+            staggerTimer -= dt
+            if (staggerTimer < 0f) staggerTimer = 0f
+        }
+        if (jelloTimer > 0f) {
+            jelloTimer -= dt
+            if (jelloTimer < 0f) jelloTimer = 0f
         }
     }
 

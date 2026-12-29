@@ -50,6 +50,7 @@ import kotlin.math.sin
 fun MainMenuScreen(
     progressStore: ProgressStore,
     onPlay: () -> Unit,
+    onPractice: () -> Unit,
     onLeaderboard: () -> Unit,
     onBattlePass: () -> Unit
 ) {
@@ -155,7 +156,20 @@ fun MainMenuScreen(
                 cornerRadius = 16.dp,
                 shadowOffset = 6.dp,
                 borderWidth = 4.dp,
-                padding = PaddingValues(vertical = 16.dp),
+                padding = PaddingValues(vertical = 15.dp),
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(10.dp))
+            ComicActionButton(
+                text = "PRACTICE MODE",
+                onClick = onPractice,
+                containerColor = AccentGreen,
+                contentColor = InkBlack,
+                fontSize = 15.sp,
+                cornerRadius = 14.dp,
+                shadowOffset = 4.dp,
+                borderWidth = 3.dp,
+                padding = PaddingValues(vertical = 11.dp),
                 modifier = Modifier.fillMaxWidth()
             )
             Spacer(Modifier.height(12.dp))

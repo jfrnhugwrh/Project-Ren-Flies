@@ -22,11 +22,20 @@ sealed class Screen {
 fun RenFliesApp(progressStore: ProgressStore, audio: AudioFeedback) {
     var screen by remember { mutableStateOf<Screen>(Screen.Menu) }
     var pendingLoadout by remember { mutableStateOf<Map<PowerUpType, Int>>(emptyMap()) }
+    var pendingPracticeMode by remember { mutableStateOf(false) }
 
     when (screen) {
         Screen.Menu -> MainMenuScreen(
             progressStore = progressStore,
-            onPlay = { screen = Screen.Loadout },
+            onPlay = {
+                pendingPracticeMode = false
+                screen = Screen.Loadout
+            },
+            onPractice = {
+                pendingLoadout = emptyMap()
+                pendingPracticeMode = true
+                screen = Screen.Game
+            },
             onLeaderboard = { screen = Screen.Leaderboard },
             onBattlePass = { screen = Screen.BattlePass }
         )
@@ -34,6 +43,7 @@ fun RenFliesApp(progressStore: ProgressStore, audio: AudioFeedback) {
             progressStore = progressStore,
             onStartRun = { loadout ->
                 pendingLoadout = loadout
+                pendingPracticeMode = false
                 screen = Screen.Game
             },
             onBack = { screen = Screen.Menu }
@@ -42,7 +52,11 @@ fun RenFliesApp(progressStore: ProgressStore, audio: AudioFeedback) {
             progressStore = progressStore,
             audio = audio,
             loadout = pendingLoadout,
-            onExitToMenu = { screen = Screen.Menu }
+            practiceMode = pendingPracticeMode,
+            onExitToMenu = {
+                pendingPracticeMode = false
+                screen = Screen.Menu
+            }
         )
         Screen.Leaderboard -> LeaderboardScreen(
             bestScore = progressStore.bestScore,

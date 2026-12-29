@@ -57,6 +57,7 @@ import com.renfliestudios.renflies.data.ProgressUpdater
 import com.renfliestudios.renflies.game.Boss
 import com.renfliestudios.renflies.game.Bullet
 import com.renfliestudios.renflies.game.DifficultyManager
+import com.renfliestudios.renflies.game.ExtraLifePickup
 import com.renfliestudios.renflies.game.GameEngine
 import com.renfliestudios.renflies.game.GamePhase
 import com.renfliestudios.renflies.game.Obstacle
@@ -204,6 +205,28 @@ private class GameVfxState {
                 spawnBurst(x, y, Color.White, 16, 300f, star = true)
                 addCallout(x + 20f, y - 30f, "WHOOSH!", AccentYellow, InkBlack, maxLife = 0.65f)
             }
+            GameEngine.ComicEventKind.STAGGER -> {
+                spawnBurst(x, y, AccentOrange, 12, 240f, star = true)
+                triggerShake(0.16f, 8f)
+                addCallout(x, y - 28f, label.ifBlank { "STAGGER!" }, AccentOrange, InkBlack, maxLife = 0.65f)
+            }
+            GameEngine.ComicEventKind.BOING -> {
+                spawnBurst(x, y + 18f, AccentGreen, 9, 190f, star = false)
+                addCallout(x, y - 22f, label.ifBlank { "BOING!" }, AccentGreen, InkBlack, maxLife = 0.5f)
+            }
+            GameEngine.ComicEventKind.RESPAWN -> {
+                spawnBurst(x, y, AccentCyan, 18, 280f, star = true)
+                triggerShake(0.22f, 10f)
+                addCallout(x, y - 32f, label.ifBlank { "RESPAWN!" }, AccentCyan, InkBlack, maxLife = 0.85f)
+            }
+            GameEngine.ComicEventKind.EXTRA_LIFE -> {
+                spawnBurst(x, y, Color(0xFFFF4D6D), 16, 260f, star = true)
+                addCallout(x, y - 28f, label.ifBlank { "+1 LIFE!" }, Color(0xFFFF4D6D), Color.White, maxLife = 0.8f)
+            }
+            GameEngine.ComicEventKind.SAFE -> {
+                spawnBurst(x, y, AccentGreen, 6, 150f, star = false)
+                addCallout(x, y - 22f, label.ifBlank { "SAFE!" }, AccentGreen, InkBlack, maxLife = 0.45f)
+            }
         }
         // Keep particle lists bounded even on long intense boss fights.
         if (particles.size > 110) {
@@ -280,6 +303,7 @@ fun GameScreen(
     progressStore: ProgressStore,
     audio: AudioFeedback,
     loadout: Map<PowerUpType, Int> = emptyMap(),
+    practiceMode: Boolean = false,
     onExitToMenu: () -> Unit
 ) {
     val bpLevel = BattlePass.levelForXp(progressStore.totalXp)
@@ -293,14 +317,14 @@ fun GameScreen(
     val vfx = remember { GameVfxState() }
     val textMeasurer = rememberTextMeasurer()
 
-    val engine = remember(loadout) {
+    val engine = remember(loadout, practiceMode) {
         GameEngine(
             initialBestScore = progressStore.bestScore,
             audio = audio,
             onRunEnded = { result -> ProgressUpdater.applyRunResult(progressStore, result) }
         ).also {
             it.onComicEvent = { kind, x, y, label -> vfx.handleEvent(kind, x, y, label, equippedSkin) }
-            it.startRun(loadout)
+            it.startRun(loadout, practiceMode = practiceMode)
             if (equippedEmote != null) it.triggerEmote(1.5f)
         }
     }
@@ -351,7 +375,7 @@ fun GameScreen(
             onTriggerEmote = { engine.triggerEmote(1.6f) },
             onRetry = {
                 vfx.clear()
-                engine.startRun()
+                engine.startRun(practiceMode = practiceMode)
                 if (equippedEmote != null) engine.triggerEmote(1.5f)
             },
             onExitToMenu = onExitToMenu,
@@ -378,6 +402,7 @@ private fun DrawScope.drawWorld(
 ) {
     val cfg = engine.config
     val scale = min(size.width / WORLD_W, size.height / WORLD_H)
+    if (scale <= 0f) return
     val offsetX = (size.width - WORLD_W * scale) / 2f
     val offsetY = (size.height - WORLD_H * scale) / 2f
     val groundScreenY = offsetY + cfg.groundY * scale
@@ -410,6 +435,7 @@ private fun DrawScope.drawWorld(
         drawComicGround(cfg.groundY, vfx.scrollDistance)
         for (o in engine.obstacles) drawComicObstacle(o, vfx.worldTime)
         for (p in engine.powerups) drawComicPowerUp(p, vfx.worldTime)
+        for (life in engine.extraLives) drawComicExtraLife(life, vfx.worldTime)
         engine.boss?.let { drawComicBoss(it, vfx.worldTime) }
         for (b in engine.bossBullets) drawBossBullet(b, vfx.worldTime)
         for (b in engine.playerBullets) drawPlayerBullet(b, engine.isBerserkActive)
@@ -642,6 +668,31 @@ private fun DrawScope.drawComicPowerUp(p: PowerUp, time: Float) {
     }
 }
 
+private fun DrawScope.drawComicExtraLife(life: ExtraLifePickup, time: Float) {
+    val c = Offset(life.x, life.displayY)
+    val pulse = 1f + 0.12f * sin(time * 7f)
+    val r = life.radius * pulse
+    drawComicStarburst(c, r * 1.38f, r * 0.96f, 8, AccentYellow.copy(alpha = 0.85f), InkBlack, 2.6f, time * 30f)
+    // Comic heart silhouette.
+    val heart = Path().apply {
+        moveTo(c.x, c.y + r * 0.72f)
+        cubicTo(
+            c.x - r * 1.05f, c.y + r * 0.08f,
+            c.x - r * 0.95f, c.y - r * 0.82f,
+            c.x, c.y - r * 0.30f
+        )
+        cubicTo(
+            c.x + r * 0.95f, c.y - r * 0.82f,
+            c.x + r * 1.05f, c.y + r * 0.08f,
+            c.x, c.y + r * 0.72f
+        )
+        close()
+    }
+    drawPath(heart, Color(0xFFFF4D6D))
+    drawPath(heart, InkBlack, style = Stroke(3.6f, join = StrokeJoin.Round))
+    drawCircle(Color.White.copy(alpha = 0.85f), r * 0.18f, Offset(c.x - r * 0.28f, c.y - r * 0.22f))
+}
+
 private fun DrawScope.drawComicBoss(boss: Boss, time: Float) {
     if (boss.visualState == Boss.BossVisualState.DEFEATED) return
     val center = Offset(boss.x, boss.y)
@@ -829,23 +880,38 @@ private fun DrawScope.drawPlayerBird(
         }
     }
 
-    // Dynamic pitch tilt based on vertical velocity.
-    val tilt = (p.vy * 0.055f).coerceIn(-28f, 38f)
+    // Dynamic pitch tilt based on vertical velocity + stagger wobble.
+    val staggerWobble = if (p.isStaggered) sin(time * 42f) * 18f else 0f
+    val tilt = (p.vy * 0.055f + staggerWobble).coerceIn(-38f, 46f)
     val flapPhase = time * (if (engine.isSpeedBoostActive) 20f else 13f)
     val determined = engine.phase == GamePhase.BOSS || engine.isBerserkActive
+
+    // Elastic Jello squash-and-stretch on Practice Mode floor/ceiling bounce!
+    var scaleX = 1f
+    var scaleY = 1f
+    if (p.isJelloBouncing) {
+        val ratio = (p.jelloTimer / engine.config.jelloDuration).coerceIn(0f, 1f)
+        val wobble = sin((1f - ratio) * 20f) * ratio * 0.36f
+        scaleX = (1f + wobble).coerceIn(0.68f, 1.42f)
+        scaleY = (1f - wobble).coerceIn(0.68f, 1.42f)
+    }
 
     // Post-hit invulnerability flicker.
     val skipBlink = p.invulnTimer > 0f && sin(time * 32f) > 0.35f
     if (!skipBlink) {
-        drawComicBird(
-            center = center,
-            radius = r,
-            skin = skin,
-            flapPhase = flapPhase,
-            tiltDegrees = tilt,
-            determined = determined,
-            inkWidth = 3.8f
-        )
+        withTransform({
+            scale(scaleX, scaleY, pivot = center)
+        }) {
+            drawComicBird(
+                center = center,
+                radius = r,
+                skin = skin,
+                flapPhase = flapPhase,
+                tiltDegrees = tilt,
+                determined = determined,
+                inkWidth = 3.8f
+            )
+        }
     }
 
     // Stacking comic shield rings (one segmented ring per active stack!).
@@ -1012,8 +1078,11 @@ private fun Hud(
     tick: Long
 ) {
     Box(modifier = Modifier.fillMaxSize()) {
-        // Top-left: comic score plaque.
-        Column(modifier = Modifier.padding(top = 20.dp, start = 16.dp)) {
+        // Top-left: comic score plaque + lives counter.
+        Column(
+            modifier = Modifier.padding(top = 20.dp, start = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
             ComicPanel(
                 containerColor = PanelBlue.copy(alpha = 0.92f),
                 borderWidth = 3.dp,
@@ -1030,16 +1099,45 @@ private fun Hud(
                         lineHeight = 40.sp
                     )
                     Text(
-                        text = "BEST ${engine.bestScore} · ${DifficultyManager.current.displayName}",
+                        text = if (engine.isPracticeMode) {
+                            "PRACTICE · NO GAME OVER"
+                        } else {
+                            "BEST ${engine.bestScore} · ${DifficultyManager.current.displayName}"
+                        },
                         fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        color = ComicPaper
+                        color = if (engine.isPracticeMode) AccentGreen else ComicPaper
                     )
                 }
             }
+            // Dedicated Life Counter plaque.
+            val livesText = when {
+                engine.isPracticeMode -> "♥ JELLO SAFE"
+                engine.hasInfiniteLives -> "LIVES: ∞"
+                else -> buildString {
+                    val filled = engine.lives.coerceIn(0, engine.maxLives)
+                    repeat(filled) { append("♥ ") }
+                    repeat((engine.maxLives - filled).coerceAtLeast(0)) { append("♡ ") }
+                    append("($filled/${engine.maxLives})")
+                }
+            }
+            ComicPanel(
+                containerColor = if (engine.isPracticeMode) AccentGreen else Color(0xFFFF4D6D),
+                borderWidth = 2.5.dp,
+                shadowOffset = 3.dp,
+                cornerRadius = 10.dp,
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = livesText,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Black,
+                    color = if (engine.isPracticeMode) InkBlack else Color.White
+                )
+            }
         }
 
-        // Top-right: next boss milestone badge + quick emote button.
+        // Top-right: next boss milestone badge + quick emote button + Practice EXIT button.
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -1072,6 +1170,19 @@ private fun Hud(
                     shadowOffset = 3.dp,
                     borderWidth = 2.5.dp,
                     padding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+            if (engine.isPracticeMode && engine.phase != GamePhase.GAME_OVER) {
+                ComicActionButton(
+                    text = "EXIT",
+                    onClick = onExitToMenu,
+                    containerColor = AccentRed,
+                    contentColor = Color.White,
+                    fontSize = 11.sp,
+                    cornerRadius = 10.dp,
+                    shadowOffset = 3.dp,
+                    borderWidth = 2.5.dp,
+                    padding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                 )
             }
         }
@@ -1187,32 +1298,75 @@ private fun Hud(
         BossMessages(engine, tick)
         GameOverOverlay(engine, onRetry, onExitToMenu)
 
-        // Stored single-use loadout charges: tap to trigger mid-run.
-        val storedTypes = PowerUpType.values().filter { engine.storedPowerupCount(it) > 0 }
-        if (storedTypes.isNotEmpty() && engine.phase != GamePhase.GAME_OVER) {
-            Row(
+        // Practice Mode: 3 interactive toggles to spawn power-ups for testing.
+        if (engine.isPracticeMode && engine.phase != GamePhase.GAME_OVER) {
+            Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .padding(bottom = 18.dp, start = 12.dp, end = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                storedTypes.forEach { type ->
-                    val bg = when (type) {
-                        PowerUpType.SHIELD -> AccentCyan
-                        PowerUpType.SPEED_BOOST -> AccentYellow
-                        PowerUpType.BERSERKER -> AccentRed
+                Text(
+                    text = "SPAWN POWER-UPS (TAP TO TOGGLE)",
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Black,
+                    color = ComicPaper
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    PowerUpType.values().forEach { type ->
+                        val enabled = engine.isPracticePowerUpEnabled(type)
+                        val activeColor = when (type) {
+                            PowerUpType.SHIELD -> AccentCyan
+                            PowerUpType.SPEED_BOOST -> AccentYellow
+                            PowerUpType.BERSERKER -> AccentRed
+                        }
+                        val shortName = when (type) {
+                            PowerUpType.SHIELD -> "SHIELD"
+                            PowerUpType.SPEED_BOOST -> "SPEED"
+                            PowerUpType.BERSERKER -> "BERSERK"
+                        }
+                        ComicActionButton(
+                            text = if (enabled) "$shortName: ON" else "$shortName: OFF",
+                            onClick = { engine.togglePracticePowerUp(type) },
+                            containerColor = if (enabled) activeColor else PanelBlue,
+                            contentColor = if (enabled && type != PowerUpType.BERSERKER) InkBlack else Color.White,
+                            fontSize = 11.sp,
+                            cornerRadius = 12.dp,
+                            shadowOffset = 3.dp,
+                            padding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        )
                     }
-                    val fg = if (type == PowerUpType.BERSERKER) Color.White else InkBlack
-                    ComicActionButton(
-                        text = "${type.displayName} ×${engine.storedPowerupCount(type)}",
-                        onClick = { engine.useStoredPowerUp(type) },
-                        containerColor = bg,
-                        contentColor = fg,
-                        fontSize = 12.sp,
-                        cornerRadius = 12.dp,
-                        shadowOffset = 3.dp,
-                        padding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
-                    )
+                }
+            }
+        } else {
+            // Stored single-use loadout charges: tap to trigger mid-run.
+            val storedTypes = PowerUpType.values().filter { engine.storedPowerupCount(it) > 0 }
+            if (storedTypes.isNotEmpty() && engine.phase != GamePhase.GAME_OVER) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    storedTypes.forEach { type ->
+                        val bg = when (type) {
+                            PowerUpType.SHIELD -> AccentCyan
+                            PowerUpType.SPEED_BOOST -> AccentYellow
+                            PowerUpType.BERSERKER -> AccentRed
+                        }
+                        val fg = if (type == PowerUpType.BERSERKER) Color.White else InkBlack
+                        ComicActionButton(
+                            text = "${type.displayName} ×${engine.storedPowerupCount(type)}",
+                            onClick = { engine.useStoredPowerUp(type) },
+                            containerColor = bg,
+                            contentColor = fg,
+                            fontSize = 12.sp,
+                            cornerRadius = 12.dp,
+                            shadowOffset = 3.dp,
+                            padding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                        )
+                    }
                 }
             }
         }

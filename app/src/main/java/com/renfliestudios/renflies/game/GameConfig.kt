@@ -80,6 +80,23 @@ data class GameConfig(
     // Post-hit grace period after a shield absorbs a hit.
     val invulnerabilityDuration: Float = 1.0f,
 
+    // Respawn grace period after losing a life (or Easy infinite respawn).
+    val respawnInvulnDuration: Float = 1.6f,
+
+    // Practice Mode feel
+    val practiceStaggerDuration: Float = 0.45f,
+    val practiceInvulnDuration: Float = 1.35f,
+    val jelloBounceSpeed: Float = -720f,
+    val jelloCeilingBounceSpeed: Float = 220f,
+    val jelloDuration: Float = 0.45f,
+    val practicePowerupRepeatInterval: Float = 2.8f,
+
+    // Extra life pickup (Medium and above, capped at difficulty max)
+    val extraLifeRadius: Float = 26f,
+    val extraLifeMinInterval: Float = 16.0f,
+    val extraLifeMaxInterval: Float = 24.0f,
+    val extraLifeOvercapScoreBonus: Int = 5,
+
     // Delta-time clamp so a stalled frame never teleports entities.
     val maxDeltaTime: Float = 0.05f
 ) {

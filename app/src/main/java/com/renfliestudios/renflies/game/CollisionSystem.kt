@@ -20,6 +20,10 @@ object CollisionSystem {
         cx: Float, cy: Float, cradius: Float,
         left: Float, top: Float, right: Float, bottom: Float
     ): Boolean {
+        if (left > right || top > bottom) return false
+        if (!cx.isFinite() || !cy.isFinite() || !left.isFinite() || !top.isFinite() ||
+            !right.isFinite() || !bottom.isFinite()
+        ) return false
         val nearestX = cx.coerceIn(left, right)
         val nearestY = cy.coerceIn(top, bottom)
         val dx = cx - nearestX
@@ -32,6 +36,10 @@ object CollisionSystem {
         cx: Float, cy: Float,
         left: Float, top: Float, right: Float, bottom: Float
     ): Float {
+        if (left > right || top > bottom) return Float.POSITIVE_INFINITY
+        if (!cx.isFinite() || !cy.isFinite() || !left.isFinite() || !top.isFinite() ||
+            !right.isFinite() || !bottom.isFinite()
+        ) return Float.POSITIVE_INFINITY
         val nearestX = cx.coerceIn(left, right)
         val nearestY = cy.coerceIn(top, bottom)
         val dx = cx - nearestX

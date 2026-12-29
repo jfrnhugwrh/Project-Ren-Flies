@@ -40,9 +40,19 @@ class GameEngine(
     val bossBullets = ArrayList<Bullet>()
     val playerBullets = ArrayList<Bullet>()
     val powerups = ArrayList<PowerUp>()
+    val extraLives = ArrayList<ExtraLifePickup>()
 
     var boss: Boss? = null
         private set
+
+    // ---- Mode & life counter state ----------------------------------------
+    var isPracticeMode: Boolean = false
+        private set
+    var lives: Int = Difficulty.MEDIUM.startingLives
+        private set
+    var maxLives: Int = Difficulty.MEDIUM.maxLives
+        private set
+    val hasInfiniteLives: Boolean get() = isPracticeMode || maxLives < 0
 
     // ---- Powerup state ----------------------------------------------------
     var activePowerup: PowerUpType? = null
@@ -56,11 +66,18 @@ class GameEngine(
     private var phaseTimer = 0f
     private var obstacleTimer = 0f
     private var powerupTimer = 0f
+    private var extraLifeTimer = 0f
     private var bulletCooldown = 0f
     private var nextMilestone = 100
     private var bossClearWasDefeat = false
     private var lastSpawnedPowerUp: PowerUpType? = null
     private var sameSpawnStreak = 0
+    private var safeCalloutCooldown = 0f
+    private var jelloCalloutCooldown = 0f
+
+    // ---- Practice Mode power-up test toggles ------------------------------
+    private val practicePowerupToggles = HashSet<PowerUpType>()
+    private val practiceSpawnTimers = HashMap<PowerUpType, Float>()
 
     // ---- Loadout & effect state --------------------------------------------
     /** Single-use charges granted from the pre-game loadout. Reset each run. */
@@ -111,13 +128,23 @@ class GameEngine(
         private set
 
     enum class ComicEventKind {
-        FLAP, SCORE, POWERUP, SHIELD_BREAK, BERSERK_ABSORB, BOSS_HIT, BOSS_SHIELD_BREAK, BOSS_CLEAR, SPEED_CLEAR
+        FLAP, SCORE, POWERUP, SHIELD_BREAK, BERSERK_ABSORB, BOSS_HIT, BOSS_SHIELD_BREAK, BOSS_CLEAR, SPEED_CLEAR,
+        STAGGER, BOING, RESPAWN, EXTRA_LIFE, SAFE
+    }
+
+    private enum class HitOutcome {
+        KEEP_OBSTACLE,
+        REMOVE_OBSTACLE,
+        RESPAWNED_OR_ENDED
     }
 
     // ---- Lifecycle --------------------------------------------------------
 
     /** Starts a fresh run from the menu or after game over. */
-    fun startRun(loadout: Map<PowerUpType, Int> = emptyMap()) {
+    fun startRun(loadout: Map<PowerUpType, Int> = emptyMap(), practiceMode: Boolean = false) {
+        isPracticeMode = practiceMode
+        lives = if (practiceMode) Difficulty.INFINITE_LIVES else difficulty.startingLives
+        maxLives = if (practiceMode) Difficulty.INFINITE_LIVES else difficulty.maxLives
         score = 0
         obstaclesPassed = 0
         bossesDefeated = 0
@@ -126,6 +153,9 @@ class GameEngine(
         bossBullets.clear()
         playerBullets.clear()
         powerups.clear()
+        extraLives.clear()
+        practicePowerupToggles.clear()
+        practiceSpawnTimers.clear()
         boss = null
         activePowerup = null
         speedBoostTimer = 0f
@@ -137,7 +167,11 @@ class GameEngine(
         obstacleTimer = 1.2f
         powerupTimer = random.nextFloat() * (config.powerupMaxInterval - config.powerupMinInterval) +
             config.powerupMinInterval
+        extraLifeTimer = random.nextFloat() * (config.extraLifeMaxInterval - config.extraLifeMinInterval) +
+            config.extraLifeMinInterval
         bulletCooldown = 0f
+        safeCalloutCooldown = 0f
+        jelloCalloutCooldown = 0f
         nextMilestone = 100
         bossClearMessage = ""
         lastSpawnedPowerUp = null
@@ -153,6 +187,42 @@ class GameEngine(
         player.reset()
         lastRunResult = null
         phase = GamePhase.PLAYING
+    }
+
+    /** True when the given Practice Mode test-spawn toggle is active. */
+    fun isPracticePowerUpEnabled(type: PowerUpType): Boolean = type in practicePowerupToggles
+
+    /**
+     * Toggles a Practice Mode power-up test spawner on/off. When enabled, it
+     * immediately spawns a pickup in front of the bird and keeps spawning more
+     * periodically until toggled off.
+     */
+    fun togglePracticePowerUp(type: PowerUpType): Boolean {
+        if (!isPracticeMode) return false
+        return if (practicePowerupToggles.remove(type)) {
+            practiceSpawnTimers.remove(type)
+            false
+        } else {
+            practicePowerupToggles.add(type)
+            spawnPracticePowerUp(type)
+            practiceSpawnTimers[type] = config.practicePowerupRepeatInterval
+            true
+        }
+    }
+
+    /** Immediately spawns a specific power-up ahead of the player (Practice Mode). */
+    fun spawnPracticePowerUp(type: PowerUpType) {
+        if (!isPracticeMode) return
+        val p = PowerUp(type)
+        val minY = config.powerupRadius + 60f
+        val maxY = config.groundY - config.powerupRadius - 60f
+        val targetY = obstacles
+            .filter { it.x + it.width >= player.x }
+            .minByOrNull { it.x }?.gapCenter ?: player.y
+        val y = if (maxY <= minY) (minY + maxY) / 2f else targetY.coerceIn(minY, maxY)
+        val spawnX = (player.x + 280f).coerceAtMost(config.worldWidth - config.powerupRadius - 12f)
+        p.spawn(spawnX, y)
+        powerups.add(p)
     }
 
     /**
@@ -198,15 +268,18 @@ class GameEngine(
 
     private fun updatePlaying(dt: Float) {
         updateAmbient(dt)
+        if (phase != GamePhase.PLAYING) return
         updateBerserkField(dt)
+        if (phase != GamePhase.PLAYING) return
 
-        val speed = scrollSpeed()
+        val staggerSlowdown = if (isPracticeMode && player.isStaggered) 0.45f else 1f
+        val speed = scrollSpeed() * staggerSlowdown
 
         // Spawn obstacles with a difficulty-driven, always-navigable pattern.
         obstacleTimer -= dt
         if (obstacleTimer <= 0f) {
             obstacles.add(Obstacle(config, nextGapCenter(), currentGapSize()))
-            obstacleTimer = config.obstacleSpacing / speed
+            obstacleTimer = config.obstacleSpacing / speed.coerceAtLeast(1f)
         }
 
         // Move obstacles, award pass scores.
@@ -232,31 +305,50 @@ class GameEngine(
         if (isBerserkActive) shiftUpcomingObstacles(dt)
 
         // Bird vs obstacles. Iterate with an explicit iterator because a
-        // shield hit removes the obstacle from the list mid-loop.
+        // shield hit removes the obstacle from the list mid-loop, and a
+        // respawn clears obstacles safely before returning.
         val hitIt = obstacles.iterator()
         while (hitIt.hasNext()) {
             val o = hitIt.next()
             if (isSpeedBoostActive || o.pulled) continue
             if (playerHitsObstacle(o)) {
-                if (onPlayerHitByObstacle()) hitIt.remove()
+                when (onPlayerHitByObstacle(o)) {
+                    HitOutcome.KEEP_OBSTACLE -> Unit
+                    HitOutcome.REMOVE_OBSTACLE -> hitIt.remove()
+                    HitOutcome.RESPAWNED_OR_ENDED -> return
+                }
                 if (phase != GamePhase.PLAYING) return
             }
         }
 
-        // Powerup pickup.
+        // Powerup & extra life pickups.
         collectPowerUpCollisions()
+        collectExtraLifeCollisions()
 
-        // Spawn powerups (frequency scaled by difficulty; disabled on Devilish).
+        // Spawn powerups (frequency scaled by difficulty; disabled on Devilish and during manual Practice toggles).
         powerupTimer -= dt
         if (powerupTimer <= 0f) {
-            if (difficulty.powerupsEnabled && obstacles.isNotEmpty()) {
+            if (!isPracticeMode && difficulty.powerupsEnabled && obstacles.isNotEmpty()) {
                 spawnPowerUp()
                 powerupTimer = (random.nextFloat() *
                     (config.powerupMaxInterval - config.powerupMinInterval) +
                     config.powerupMinInterval) * difficulty.powerupIntervalMultiplier
             } else {
-                // Devilish never spawns powerups; empty fields simply retry soon.
+                // Devilish never spawns powerups; Practice uses its 3 manual toggles; empty fields retry soon.
                 powerupTimer = 1f
+            }
+        }
+
+        // Spawn Extra Life hearts on Medium and above (capped at difficulty max).
+        extraLifeTimer -= dt
+        if (extraLifeTimer <= 0f) {
+            if (!isPracticeMode && difficulty.extraLifeEnabled && obstacles.isNotEmpty()) {
+                spawnExtraLife()
+                extraLifeTimer = random.nextFloat() *
+                    (config.extraLifeMaxInterval - config.extraLifeMinInterval) +
+                    config.extraLifeMinInterval
+            } else {
+                extraLifeTimer = 1f
             }
         }
     }
@@ -272,6 +364,7 @@ class GameEngine(
 
     private fun updateBossPhase(dt: Float) {
         updateAmbient(dt)
+        if (phase != GamePhase.BOSS) return
         bulletCooldown -= dt
         if (bulletCooldown < 0f) bulletCooldown = 0f
 
@@ -294,6 +387,12 @@ class GameEngine(
 
         // Berserker field clears nearby boss bullets (defensive only).
         updateBerserkField(dt)
+        if (phase != GamePhase.BOSS) return
+
+        // In Practice Mode, allow collecting toggled test power-ups during the boss fight too.
+        if (isPracticeMode) {
+            collectPowerUpCollisions()
+        }
 
         // Player bullets vs boss (Berserker empowers shots to deal extra damage!).
         val bit = playerBullets.iterator()
@@ -385,18 +484,37 @@ class GameEngine(
 
     /** Player physics, powerup timers, powerup drift; runs in all active phases. */
     private fun updateAmbient(dt: Float, allowBoundaryDeath: Boolean = true) {
+        if (safeCalloutCooldown > 0f) safeCalloutCooldown = (safeCalloutCooldown - dt).coerceAtLeast(0f)
+        if (jelloCalloutCooldown > 0f) jelloCalloutCooldown = (jelloCalloutCooldown - dt).coerceAtLeast(0f)
+
         val gravityScale = (if (isSpeedBoostActive) config.speedBoostGravityScale else 1f) *
             player.weightMultiplier
         player.update(dt, gravityScale)
 
-        // Ground AND ceiling are lethal during PLAYING and BOSS: shield stacks
-        // protect ONLY against pipe collisions. During BOSS_INTRO / BOSS_CLEAR
-        // transition banners we keep the bird safely bounded so the player
-        // never dies unfairly while reading the overlay.
-        if (allowBoundaryDeath) {
+        // Floor & ceiling handling:
+        //  - Practice Mode: Jello elastic bounce on floor & soft bounce on ceiling (never dies!).
+        //  - PLAYING / BOSS: consumes a life & respawns safely past obstacles (or ends run at 0 lives).
+        //  - BOSS_INTRO / BOSS_CLEAR: safe bounce so transition banners never kill unfairly.
+        if (isPracticeMode) {
+            if (player.isOnGround) {
+                player.y = config.groundY - player.radius
+                player.applyJelloBounce(config.jelloBounceSpeed, config.jelloDuration)
+                if (jelloCalloutCooldown <= 0f) {
+                    jelloCalloutCooldown = 0.25f
+                    onComicEvent?.invoke(ComicEventKind.BOING, player.x, player.y, "BOING!")
+                }
+            } else if (player.hitCeiling) {
+                player.y = player.radius
+                player.applyJelloBounce(config.jelloCeilingBounceSpeed, config.jelloDuration * 0.7f)
+                if (jelloCalloutCooldown <= 0f) {
+                    jelloCalloutCooldown = 0.25f
+                    onComicEvent?.invoke(ComicEventKind.BOING, player.x, player.y + 12f, "BOING!")
+                }
+            }
+        } else if (allowBoundaryDeath) {
             if (player.hitCeiling || player.isOnGround) {
-                endRun()
-                return
+                handleLethalHit(hitObstacle = null)
+                if (phase != GamePhase.PLAYING && phase != GamePhase.BOSS) return
             }
         } else {
             val floorY = config.groundY - player.radius
@@ -436,12 +554,32 @@ class GameEngine(
             }
         }
 
-        val speed = scrollSpeed()
+        // Practice Mode toggled power-up auto-spawners.
+        if (isPracticeMode && (phase == GamePhase.PLAYING || phase == GamePhase.BOSS)) {
+            for (type in practicePowerupToggles) {
+                val remaining = (practiceSpawnTimers[type] ?: config.practicePowerupRepeatInterval) - dt
+                if (remaining <= 0f) {
+                    spawnPracticePowerUp(type)
+                    practiceSpawnTimers[type] = config.practicePowerupRepeatInterval
+                } else {
+                    practiceSpawnTimers[type] = remaining
+                }
+            }
+        }
+
+        val speed = if (phase == GamePhase.BOSS) config.obstacleBaseSpeed * 0.65f else scrollSpeed()
         val pit = powerups.iterator()
         while (pit.hasNext()) {
             val p = pit.next()
             p.update(dt, speed)
             if (p.isOffScreen) pit.remove()
+        }
+
+        val eit = extraLives.iterator()
+        while (eit.hasNext()) {
+            val life = eit.next()
+            life.update(dt, scrollSpeed())
+            if (life.isOffScreen) eit.remove()
         }
     }
 
@@ -522,6 +660,39 @@ class GameEngine(
         }
     }
 
+    private fun collectExtraLifeCollisions() {
+        val it = extraLives.iterator()
+        while (it.hasNext()) {
+            val life = it.next()
+            if (CollisionSystem.circlesOverlap(
+                    player.x, player.y, player.radius, life.x, life.displayY, life.radius
+                )
+            ) {
+                it.remove()
+                collectExtraLife()
+            }
+        }
+    }
+
+    /** Grants an Extra Life pickup, capped at the active difficulty's maximum. */
+    fun collectExtraLife() {
+        audio.powerupPickup()
+        if (hasInfiniteLives || lives >= maxLives) {
+            score += config.extraLifeOvercapScoreBonus
+            onComicEvent?.invoke(
+                ComicEventKind.EXTRA_LIFE, player.x, player.y - 24f,
+                "+${config.extraLifeOvercapScoreBonus}!"
+            )
+            if (phase == GamePhase.PLAYING) checkMilestone()
+        } else {
+            lives = (lives + 1).coerceAtMost(maxLives)
+            onComicEvent?.invoke(
+                ComicEventKind.EXTRA_LIFE, player.x, player.y - 24f,
+                "+1 LIFE!"
+            )
+        }
+    }
+
     private fun spawnPowerUp() {
         var type = rollPowerUpType()
         // Soft pity: avoid spawning the exact same type 3 times in a row.
@@ -541,10 +712,23 @@ class GameEngine(
         // collected while flying through the gap. Falls back to mid-height when
         // no pipe exists yet.
         val corridor = obstacles.maxByOrNull { it.x }
-        val y = (corridor?.gapCenter ?: config.worldHeight / 2f)
-            .coerceIn(config.powerupRadius + 60f, config.groundY - config.powerupRadius - 60f)
+        val minY = config.powerupRadius + 60f
+        val maxY = config.groundY - config.powerupRadius - 60f
+        val rawY = corridor?.gapCenter ?: config.worldHeight / 2f
+        val y = if (maxY <= minY) (minY + maxY) / 2f else rawY.coerceIn(minY, maxY)
         p.spawn(config.worldWidth + config.powerupRadius, y)
         powerups.add(p)
+    }
+
+    private fun spawnExtraLife() {
+        val life = ExtraLifePickup(config.extraLifeRadius)
+        val corridor = obstacles.maxByOrNull { it.x }
+        val minY = config.extraLifeRadius + 60f
+        val maxY = config.groundY - config.extraLifeRadius - 60f
+        val rawY = corridor?.gapCenter ?: config.worldHeight / 2f
+        val y = if (maxY <= minY) (minY + maxY) / 2f else rawY.coerceIn(minY, maxY)
+        life.spawn(config.worldWidth + config.extraLifeRadius, y)
+        extraLives.add(life)
     }
 
     private fun rollPowerUpType(): PowerUpType {
@@ -568,33 +752,90 @@ class GameEngine(
     }
 
     /**
-     * Handles a bird-vs-obstacle hit. Returns true when the obstacle was
-     * consumed by a shield stack (the caller removes it from the list); false
-     * when it should remain (grace period or the run just ended).
+     * Handles a bird-vs-obstacle hit with Practice Mode stagger/invulnerability,
+     * Shield stack absorption, and difficulty life-based respawning.
      */
-    private fun onPlayerHitByObstacle(): Boolean {
+    private fun onPlayerHitByObstacle(hitObstacle: Obstacle): HitOutcome {
+        if (isPracticeMode) {
+            if (player.invulnTimer > 0f) return HitOutcome.KEEP_OBSTACLE
+            player.applyStagger(config.practiceStaggerDuration, config.practiceInvulnDuration, -180f)
+            onComicEvent?.invoke(ComicEventKind.STAGGER, player.x, player.y - 20f, "STAGGER!")
+            return HitOutcome.KEEP_OBSTACLE
+        }
         if (player.hasShield) {
-            // Stacking heavy armor: each pipe hit consumes exactly one stack.
+            // Stacking heavy armor: each hit consumes exactly one stack.
             player.consumeShieldStack()
             player.invulnTimer = config.invulnerabilityDuration
             refreshActivePowerup()
             audio.shieldBreak()
             onComicEvent?.invoke(ComicEventKind.SHIELD_BREAK, player.x, player.y, "BLOCKED!")
-            return true
+            return HitOutcome.REMOVE_OBSTACLE
         }
         if (player.invulnTimer > 0f) {
-            // Brief grace period after a shield break.
-            return false
+            // Brief grace period after a shield break or respawn.
+            return HitOutcome.KEEP_OBSTACLE
         }
-        endRun()
-        return false
+        handleLethalHit(hitObstacle)
+        return HitOutcome.RESPAWNED_OR_ENDED
     }
 
     private fun onPlayerHitByBullet() {
-        // Shields protect ONLY against pipe collisions: bullets ignore stacks
-        // entirely. The brief post-shield-break grace period still applies.
+        // Practice Mode: boss projectiles are completely ineffective.
+        if (isPracticeMode) {
+            if (safeCalloutCooldown <= 0f) {
+                safeCalloutCooldown = 0.35f
+                onComicEvent?.invoke(ComicEventKind.SAFE, player.x, player.y - 22f, "SAFE!")
+            }
+            return
+        }
         if (player.invulnTimer > 0f) return
-        endRun()
+        // Shields now protect against boss projectiles as well as pipes!
+        if (player.hasShield) {
+            player.consumeShieldStack()
+            player.invulnTimer = config.invulnerabilityDuration
+            refreshActivePowerup()
+            audio.shieldBreak()
+            onComicEvent?.invoke(ComicEventKind.SHIELD_BREAK, player.x, player.y, "BLOCKED!")
+            return
+        }
+        handleLethalHit(hitObstacle = null)
+    }
+
+    /**
+     * Handles an unshielded lethal hit: deducts a life (unless Easy infinite),
+     * respawns the player past the obstacle they hit/passed when lives remain,
+     * or ends the run on the last life.
+     */
+    private fun handleLethalHit(hitObstacle: Obstacle?) {
+        if (hasInfiniteLives || lives > 1) {
+            val label = if (hasInfiniteLives) {
+                "RESPAWN!"
+            } else {
+                lives--
+                "-1 LIFE!"
+            }
+            // Clear the hit obstacle and anything already behind/overlapping the
+            // player so they cleanly respawn past the tubes they passed.
+            val clearCutoffX = if (hitObstacle != null) {
+                maxOf(player.x + config.obstacleWidth * 1.5f, hitObstacle.x + hitObstacle.width + player.radius)
+            } else {
+                player.x + config.obstacleWidth * 1.5f
+            }
+            obstacles.removeAll { it === hitObstacle || it.x <= clearCutoffX }
+            bossBullets.clear()
+            // Place the player inside the next upcoming pipe's gap (or world midpoint).
+            val nextGapY = obstacles.minByOrNull { it.x }?.gapCenter ?: (config.worldHeight / 2f)
+            val safeMin = player.radius + 80f
+            val safeMax = config.groundY - player.radius - 80f
+            player.y = if (safeMax <= safeMin) (safeMin + safeMax) / 2f else nextGapY.coerceIn(safeMin, safeMax)
+            player.vy = -120f
+            player.invulnTimer = config.respawnInvulnDuration
+            audio.shieldBreak()
+            onComicEvent?.invoke(ComicEventKind.RESPAWN, player.x, player.y - 24f, label)
+        } else {
+            lives = 0
+            endRun()
+        }
     }
 
     private fun checkMilestone() {
@@ -613,7 +854,7 @@ class GameEngine(
     private fun endRun() {
         phase = GamePhase.GAME_OVER
         audio.gameOver()
-        val newBest = score > bestScore
+        val newBest = !isPracticeMode && score > bestScore
         if (newBest) bestScore = score
         val result = RunResult(
             score = score,
@@ -621,11 +862,13 @@ class GameEngine(
             bossesDefeated = bossesDefeated,
             bossesEscaped = bossesEscaped,
             obstaclesPassed = obstaclesPassed,
-            xpEarned = BattlePass.xpForRun(score, bossesDefeated),
+            xpEarned = if (isPracticeMode) 0 else BattlePass.xpForRun(score, bossesDefeated),
             newBest = newBest
         )
         lastRunResult = result
-        onRunEnded?.invoke(result)
+        if (!isPracticeMode) {
+            onRunEnded?.invoke(result)
+        }
     }
 
     /** Grants a powerup directly (also used by the pickup collision path). */
@@ -756,6 +999,7 @@ class GameEngine(
         val halfGap = currentGapSize() / 2f
         val low = halfGap + 60f
         val high = config.groundY - halfGap - 60f
+        if (high <= low) return
         val newest = obstacles.maxByOrNull { it.x }
         for (o in obstacles) {
             if (o.pulled || o.x + o.width < player.x) continue
@@ -777,7 +1021,9 @@ class GameEngine(
     fun spawnObstacle(gapCenter: Float) {
         val gap = currentGapSize()
         val halfGap = gap / 2f
-        val clamped = gapCenter.coerceIn(halfGap + 60f, config.groundY - halfGap - 60f)
+        val low = halfGap + 60f
+        val high = config.groundY - halfGap - 60f
+        val clamped = if (high <= low) (low + high) / 2f else gapCenter.coerceIn(low, high)
         lastGapCenter = clamped
         obstacles.add(Obstacle(config, clamped, gap))
     }

@@ -15,7 +15,7 @@ enum class PowerUpType {
 
     val shortDescription: String
         get() = when (this) {
-            SHIELD -> "Blocks 1 pipe (max 5, +6% wt/stack). Full cap: +5 pts"
+            SHIELD -> "Blocks 1 pipe or boss bullet (max 5, +6% wt). Cap: +5 pts"
             SPEED_BOOST -> "5s phase rush + safe clear flash · Rapid fire vs Boss"
             BERSERKER -> "6s vortex shreds pipes & bullets · 2x Boss shot dmg"
         }
@@ -43,6 +43,28 @@ class PowerUp(val type: PowerUpType) {
     }
 
     val displayY: Float get() = y + kotlin.math.sin(bobPhase) * 8f
+
+    val isOffScreen: Boolean get() = x + radius < 0f
+}
+
+/** A collectible Extra Life heart drifting across Medium+ runs (capped at difficulty max). */
+class ExtraLifePickup(val radius: Float = 26f) {
+    var x: Float = 0f
+    var y: Float = 0f
+    var bobPhase: Float = 0f
+
+    fun spawn(x: Float, y: Float) {
+        this.x = x
+        this.y = y
+        this.bobPhase = 0f
+    }
+
+    fun update(dt: Float, speed: Float) {
+        x -= speed * dt
+        bobPhase += dt * 3.8f
+    }
+
+    val displayY: Float get() = y + kotlin.math.sin(bobPhase) * 9f
 
     val isOffScreen: Boolean get() = x + radius < 0f
 }

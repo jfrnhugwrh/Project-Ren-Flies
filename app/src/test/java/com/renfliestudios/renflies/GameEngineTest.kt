@@ -1,5 +1,6 @@
 package com.renfliestudios.renflies
 
+import com.renfliestudios.renflies.game.CollisionSystem
 import com.renfliestudios.renflies.game.Difficulty
 import com.renfliestudios.renflies.game.DifficultyManager
 import com.renfliestudios.renflies.game.GameConfig
@@ -13,6 +14,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import kotlin.random.Random
 
@@ -22,6 +24,11 @@ import kotlin.random.Random
  * center (and clears boss bullets) so runs are reproducible.
  */
 class GameEngineTest {
+
+    @Before
+    fun resetDifficulty() {
+        DifficultyManager.current = Difficulty.MEDIUM
+    }
 
     private val dt = 1f / 60f
 
@@ -186,6 +193,7 @@ class GameEngineTest {
 
     @Test
     fun `shield absorbs exactly one obstacle hit per stack`() {
+        DifficultyManager.current = Difficulty.DEVILISH // 1 life so unshielded hit is fatal
         val engine = newEngine()
         engine.startRun()
         engine.collectPowerUp(PowerUpType.SHIELD)
@@ -212,6 +220,7 @@ class GameEngineTest {
 
     @Test
     fun `shield stacks cap at five and each pipe hit consumes one stack`() {
+        DifficultyManager.current = Difficulty.DEVILISH // 1 life so 6th hit is fatal
         val engine = newEngine()
         engine.startRun()
 
@@ -241,6 +250,7 @@ class GameEngineTest {
 
     @Test
     fun `ceiling collision ends the run regardless of shield stacks`() {
+        DifficultyManager.current = Difficulty.DEVILISH // 1 life so ceiling collision ends run
         val engine = newEngine()
         engine.startRun()
         repeat(5) { engine.collectPowerUp(PowerUpType.SHIELD) }
@@ -301,6 +311,7 @@ class GameEngineTest {
 
     @Test
     fun `speed boost prevents normal obstacle damage while active`() {
+        DifficultyManager.current = Difficulty.DEVILISH // 1 life so post-boost hit is fatal
         val engine = newEngine()
         engine.startRun()
         engine.collectPowerUp(PowerUpType.SPEED_BOOST)
@@ -386,7 +397,8 @@ class GameEngineTest {
     }
 
     @Test
-    fun `boss bullets ignore shield stacks and end the run`() {
+    fun `boss bullets are blocked by shield stacks and unshielded hits cost a life`() {
+        DifficultyManager.current = Difficulty.DEVILISH // 1 life
         val engine = newEngine()
         engine.startRun()
         stepPlayingUntilScore(engine, targetScore = 100)
@@ -394,20 +406,38 @@ class GameEngineTest {
         assertEquals(GamePhase.BOSS, engine.phase)
         engine.collectPowerUp(PowerUpType.SHIELD)
         engine.collectPowerUp(PowerUpType.SHIELD)
-        assertTrue(engine.player.hasShield)
+        assertEquals(2, engine.player.shieldStacks)
 
-        // Place a boss bullet on top of the player and let it register.
-        // Shields protect ONLY against pipe collisions.
-        val bullet = com.renfliestudios.renflies.game.Bullet()
-        bullet.launch(
-            engine.player.x, engine.player.y, 0f, 0f, 11f, fromPlayer = false
-        )
-        engine.bossBullets.add(bullet)
+        // Shield absorbs the first boss bullet.
+        val b1 = com.renfliestudios.renflies.game.Bullet()
+        b1.launch(engine.player.x, 400f, 0f, 0f, 11f, fromPlayer = false)
+        engine.bossBullets.add(b1)
         engine.player.vy = 0f
         engine.player.y = 400f
         engine.update(dt)
+        assertEquals("Shield must block boss bullet", GamePhase.BOSS, engine.phase)
+        assertEquals(1, engine.player.shieldStacks)
 
-        assertEquals("Bullets must bypass shield stacks", GamePhase.GAME_OVER, engine.phase)
+        // Wait out grace period, shield absorbs the second boss bullet.
+        stepSecondsGodMode(engine, 1.2f)
+        val b2 = com.renfliestudios.renflies.game.Bullet()
+        b2.launch(engine.player.x, 400f, 0f, 0f, 11f, fromPlayer = false)
+        engine.bossBullets.add(b2)
+        engine.player.vy = 0f
+        engine.player.y = 400f
+        engine.update(dt)
+        assertEquals(GamePhase.BOSS, engine.phase)
+        assertEquals(0, engine.player.shieldStacks)
+
+        // Unshielded hit on 1-life Devilish ends the run.
+        stepSecondsGodMode(engine, 1.2f)
+        val b3 = com.renfliestudios.renflies.game.Bullet()
+        b3.launch(engine.player.x, 400f, 0f, 0f, 11f, fromPlayer = false)
+        engine.bossBullets.add(b3)
+        engine.player.vy = 0f
+        engine.player.y = 400f
+        engine.update(dt)
+        assertEquals("Unshielded hit with 1 life ends run", GamePhase.GAME_OVER, engine.phase)
     }
 
     // ---- Difficulty system ---------------------------------------------------
@@ -651,5 +681,225 @@ class GameEngineTest {
         stepSecondsGodMode(engine, engine.config.bossEncounterLimit + 4f)
         assertEquals(1, engine.bossesEscaped)
         assertEquals(200, engine.nextBossMilestone)
+    }
+
+    // ---- Practice Mode, Lives, Extra Life & Berserker crash regression ------
+
+    @Test
+    fun `practice mode tube hit staggers and grants invincibility pass through`() {
+        val engine = newEngine()
+        engine.startRun(practiceMode = true)
+        assertTrue(engine.isPracticeMode)
+
+        val o = Obstacle(engine.config, 700f, 400f)
+        o.x = engine.config.playerX - engine.config.obstacleWidth / 2f
+        engine.obstacles.add(o)
+        step(engine)
+
+        assertEquals("Practice tube hit never ends run", GamePhase.PLAYING, engine.phase)
+        assertTrue("Player must stagger briefly", engine.player.isStaggered)
+        assertTrue("Player must gain invincibility frames", engine.player.invulnTimer > 0f)
+        assertTrue("Tube stays in place so player passes through", engine.obstacles.contains(o))
+    }
+
+    @Test
+    fun `practice mode floor and ceiling bounce like jello without dying`() {
+        val engine = newEngine()
+        engine.startRun(practiceMode = true)
+
+        // Floor bounce
+        engine.player.y = engine.config.groundY - engine.player.radius + 4f
+        engine.player.vy = 500f
+        engine.update(dt)
+        assertEquals(GamePhase.PLAYING, engine.phase)
+        assertTrue("Jello bounce sends player upward", engine.player.vy < -500f)
+        assertTrue("Jello squash/stretch timer activates", engine.player.isJelloBouncing)
+
+        // Ceiling bounce
+        engine.player.y = engine.player.radius
+        engine.player.vy = -600f
+        engine.update(dt)
+        assertEquals(GamePhase.PLAYING, engine.phase)
+        assertTrue("Ceiling bounce nudges player downward", engine.player.vy > 0f)
+    }
+
+    @Test
+    fun `practice mode ignores boss projectiles`() {
+        val engine = newEngine()
+        engine.startRun(practiceMode = true)
+        stepPlayingUntilScore(engine, targetScore = 100)
+        stepSeconds(engine, 3f)
+        assertEquals(GamePhase.BOSS, engine.phase)
+
+        val bullet = com.renfliestudios.renflies.game.Bullet()
+        bullet.launch(engine.player.x, 400f, 0f, 0f, 11f, fromPlayer = false)
+        engine.bossBullets.add(bullet)
+        engine.player.vy = 0f
+        engine.player.y = 400f
+        engine.update(dt)
+        assertEquals("Boss bullets must be ineffective in Practice Mode", GamePhase.BOSS, engine.phase)
+    }
+
+    @Test
+    fun `practice mode powerup toggles spawn pickups for testing`() {
+        val engine = newEngine()
+        engine.startRun(practiceMode = true)
+
+        assertTrue(engine.togglePracticePowerUp(PowerUpType.SHIELD))
+        assertTrue(engine.isPracticePowerUpEnabled(PowerUpType.SHIELD))
+        assertEquals(1, engine.powerups.count { it.type == PowerUpType.SHIELD })
+
+        assertTrue(engine.togglePracticePowerUp(PowerUpType.SPEED_BOOST))
+        assertTrue(engine.togglePracticePowerUp(PowerUpType.BERSERKER))
+        assertEquals(3, engine.powerups.size)
+
+        // Toggling off disables auto-respawn.
+        assertFalse(engine.togglePracticePowerUp(PowerUpType.SHIELD))
+        assertFalse(engine.isPracticePowerUpEnabled(PowerUpType.SHIELD))
+    }
+
+    @Test
+    fun `difficulty starting lives and easy infinite respawn past hit tube`() {
+        DifficultyManager.current = Difficulty.EASY
+        val easy = newEngine()
+        easy.startRun()
+        assertTrue(easy.hasInfiniteLives)
+
+        val hitPipe = Obstacle(easy.config, 700f, 400f)
+        hitPipe.x = easy.config.playerX - easy.config.obstacleWidth / 2f
+        val nextPipe = Obstacle(easy.config, 420f, 400f)
+        nextPipe.x = easy.config.playerX + 420f
+        easy.obstacles.add(hitPipe)
+        easy.obstacles.add(nextPipe)
+
+        step(easy)
+        assertEquals("Easy infinite lives must keep playing", GamePhase.PLAYING, easy.phase)
+        assertFalse("Hit pipe must be cleared on respawn", easy.obstacles.contains(hitPipe))
+        assertTrue("Next upcoming pipe remains", easy.obstacles.contains(nextPipe))
+        assertTrue("Respawn grants invulnerability", easy.player.invulnTimer > 0f)
+
+        DifficultyManager.current = Difficulty.MEDIUM
+        val medium = newEngine()
+        medium.startRun()
+        assertEquals(3, medium.lives)
+        assertEquals(3, medium.maxLives)
+
+        DifficultyManager.current = Difficulty.HARD
+        val hard = newEngine()
+        hard.startRun()
+        assertEquals(2, hard.lives)
+        assertEquals(2, hard.maxLives)
+
+        DifficultyManager.current = Difficulty.DEVILISH
+        val devilish = newEngine()
+        devilish.startRun()
+        assertEquals(1, devilish.lives)
+        assertEquals(1, devilish.maxLives)
+    }
+
+    @Test
+    fun `medium life counter respawns past hit tube and ends run at zero lives`() {
+        DifficultyManager.current = Difficulty.MEDIUM
+        val engine = newEngine()
+        engine.startRun()
+        assertEquals(3, engine.lives)
+
+        // Hits 1 and 2 deduct lives and respawn safely.
+        repeat(2) {
+            engine.obstacles.clear()
+            val o = Obstacle(engine.config, 700f, 400f)
+            o.x = engine.config.playerX - engine.config.obstacleWidth / 2f
+            engine.obstacles.add(o)
+            step(engine)
+            assertEquals(GamePhase.PLAYING, engine.phase)
+            assertEquals(2 - it, engine.lives)
+            stepSeconds(engine, 1.8f) // wait out respawn invulnerability
+        }
+
+        // Hit 3 ends the run.
+        engine.obstacles.clear()
+        val finalPipe = Obstacle(engine.config, 700f, 400f)
+        finalPipe.x = engine.config.playerX - engine.config.obstacleWidth / 2f
+        engine.obstacles.add(finalPipe)
+        step(engine)
+        assertEquals(0, engine.lives)
+        assertEquals(GamePhase.GAME_OVER, engine.phase)
+    }
+
+    @Test
+    fun `extra life pickup restores life capped at difficulty maximum`() {
+        DifficultyManager.current = Difficulty.MEDIUM // max 3
+        val engine = newEngine()
+        engine.startRun()
+        assertEquals(3, engine.lives)
+
+        // Collecting while full awards bonus score instead of exceeding cap.
+        val beforeScore = engine.score
+        engine.collectExtraLife()
+        assertEquals(3, engine.lives)
+        assertEquals(beforeScore + engine.config.extraLifeOvercapScoreBonus, engine.score)
+
+        // Lose 1 life, then collect Extra Life to restore back to 3.
+        val o = Obstacle(engine.config, 700f, 400f)
+        o.x = engine.config.playerX - engine.config.obstacleWidth / 2f
+        engine.obstacles.add(o)
+        step(engine)
+        assertEquals(2, engine.lives)
+        engine.collectExtraLife()
+        assertEquals(3, engine.lives)
+
+        // Devilish cap is 1.
+        DifficultyManager.current = Difficulty.DEVILISH
+        val devilish = newEngine()
+        devilish.startRun()
+        assertEquals(1, devilish.lives)
+        devilish.collectExtraLife()
+        assertEquals(1, devilish.lives)
+    }
+
+    @Test
+    fun `berserker pull clamps obstacle bounds and never crashes collision system`() {
+        val engine = newEngine()
+        engine.startRun()
+        engine.collectPowerUp(PowerUpType.BERSERKER)
+
+        // Create an obstacle whose gapCenter is dragged above ceiling & below floor.
+        val topPipe = Obstacle(engine.config, 60f, 400f)
+        topPipe.pullToward(engine.player.x, 40f, 0.25f, engine.config.berserkPullSpeed)
+        assertTrue("topRect must remain valid", topPipe.topRect[1] <= topPipe.topRect[3])
+        assertTrue("bottomRect must remain valid", topPipe.bottomRect[1] <= topPipe.bottomRect[3])
+        val dTop = CollisionSystem.distanceToRect(
+            engine.player.x, 40f,
+            topPipe.topRect[0], topPipe.topRect[1], topPipe.topRect[2], topPipe.topRect[3]
+        )
+        assertTrue(dTop.isFinite())
+
+        val bottomPipe = Obstacle(engine.config, engine.config.groundY - 40f, 400f)
+        bottomPipe.pullToward(engine.player.x, engine.config.groundY - 10f, 0.25f, engine.config.berserkPullSpeed)
+        assertTrue(bottomPipe.topRect[1] <= bottomPipe.topRect[3])
+        assertTrue(bottomPipe.bottomRect[1] <= bottomPipe.bottomRect[3])
+
+        // Full inverted rect guard on CollisionSystem directly.
+        assertFalse(CollisionSystem.circleIntersectsRect(10f, 10f, 5f, 0f, 100f, 10f, 50f))
+        assertEquals(Float.POSITIVE_INFINITY, CollisionSystem.distanceToRect(10f, 10f, 0f, 100f, 10f, 50f), 0f)
+    }
+
+    @Test
+    fun `berserker swallowing obstacle at milestone transitions cleanly to boss intro`() {
+        val engine = newEngine()
+        engine.startRun()
+        stepPlayingUntilScore(engine, targetScore = 99)
+        engine.collectPowerUp(PowerUpType.BERSERKER)
+        val o = Obstacle(engine.config, 400f, 400f)
+        o.x = engine.player.x - o.width / 2f + 10f
+        engine.obstacles.clear()
+        engine.obstacles.add(o)
+
+        engine.player.vy = 0f
+        engine.player.y = 400f
+        engine.update(dt)
+
+        assertEquals(GamePhase.BOSS_INTRO, engine.phase)
+        assertTrue("Obstacles must stay cleared after boss intro trigger", engine.obstacles.isEmpty())
     }
 }

@@ -29,8 +29,8 @@ class Obstacle(
 
     fun refreshRects() {
         val halfGap = gap / 2f
-        val topBottom = gapCenter - halfGap
-        val bottomTop = gapCenter + halfGap
+        val topBottom = (gapCenter - halfGap).coerceIn(0f, config.groundY)
+        val bottomTop = (gapCenter + halfGap).coerceIn(0f, config.groundY)
         topRect[0] = x
         topRect[1] = 0f
         topRect[2] = x + width
@@ -52,8 +52,10 @@ class Obstacle(
         val dy = targetY - gapCenter
         val len = kotlin.math.hypot(dx, dy).coerceAtLeast(0.001f)
         val step = pullSpeed * dt
-        x += (dx / len) * step
-        gapCenter += (dy / len) * step
+        val nextX = x + (dx / len) * step
+        val nextGap = (gapCenter + (dy / len) * step).coerceIn(-gap, config.groundY + gap)
+        if (nextX.isFinite()) x = nextX
+        if (nextGap.isFinite()) gapCenter = nextGap
         refreshRects()
     }
 

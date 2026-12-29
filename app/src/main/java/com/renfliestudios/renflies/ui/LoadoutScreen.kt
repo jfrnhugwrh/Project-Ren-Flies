@@ -120,18 +120,31 @@ fun LoadoutScreen(
                 Difficulty.values().forEach { d ->
                     val selected = selectedDifficulty == d
                     ComicActionButton(
-                        text = d.displayName,
+                        text = "${d.displayName}\n♥ ${d.livesLabel}",
                         onClick = { selectedDifficulty = d },
                         containerColor = if (selected) AccentYellow else PanelBlue,
                         contentColor = if (selected) InkBlack else ComicPaper,
                         fontSize = 10.sp,
                         cornerRadius = 10.dp,
                         shadowOffset = 3.dp,
-                        padding = PaddingValues(horizontal = 6.dp, vertical = 12.dp),
+                        padding = PaddingValues(horizontal = 4.dp, vertical = 10.dp),
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = if (selectedDifficulty.hasInfiniteLives) {
+                    "EASY: Infinite lives · Respawn past hit tubes"
+                } else {
+                    "${selectedDifficulty.displayName}: ${selectedDifficulty.startingLives} " +
+                        (if (selectedDifficulty.startingLives == 1) "life" else "lives") +
+                        " max · Extra Life hearts spawn (capped at ${selectedDifficulty.maxLives})"
+                },
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = ComicPaper
+            )
 
             Spacer(Modifier.height(18.dp))
             Text(
