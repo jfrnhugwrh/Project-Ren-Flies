@@ -47,7 +47,7 @@ enum class Difficulty(
     /** Extra life heart pickups spawn on Medium and above. */
     val extraLifeEnabled: Boolean
 ) {
-    EASY("EASY", 0.75f, PipeComplexity.SIMPLE, 0.6f, true, 1.15f, 120f, 320f, INFINITE_LIVES, false),
+    EASY("EASY", 0.75f, PipeComplexity.SIMPLE, 0.6f, true, 1.15f, 120f, 320f, -1, false),
     MEDIUM("MEDIUM", 1.0f, PipeComplexity.STANDARD, 1.0f, true, 1.0f, 80f, 460f, 3, true),
     HARD("HARD", 1.25f, PipeComplexity.HIGH, 1.8f, true, 0.9f, 60f, 600f, 2, true),
     DEVILISH("DEVILISH", 1.5f, PipeComplexity.MAXIMUM, 1.0f, false, 0.82f, 50f, 700f, 1, true);
