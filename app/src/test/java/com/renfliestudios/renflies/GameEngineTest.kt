@@ -892,6 +892,7 @@ class GameEngineTest {
         engine.collectPowerUp(PowerUpType.BERSERKER)
         val o = Obstacle(engine.config, 400f, 400f)
         o.x = engine.player.x - o.width / 2f + 10f
+        o.refreshRects()
         engine.obstacles.clear()
         engine.obstacles.add(o)
 
